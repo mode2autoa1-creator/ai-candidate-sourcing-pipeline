@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Решение quality gate о попадании кандидата в Talent Pool (ADR-0007).\n\nРешает КОД, не модель (ADR-0006): `message_class = candidate` не означает\nпопадания. `profile_quality_score` считает код по таблице `§9.4` из полей,\nподтверждённых evidence (поле без evidence — 0 баллов).\n\nЗдесь только результат гейта: прошёл ли (`passed`) и объяснимая `reason`. Сам\ngate (пороги `candidate_confidence >= 0.85` и `profile_quality_score >= 75` плюс\nобязательные условия `§9.2`) — Phase 6. Полей, которыми модель могла бы назначить\nscore или самостоятельно решить о Talent Pool, здесь намеренно нет (требование 4).\n\n`gate_version` — аудит будущих изменений политики Talent Pool (пороги/\nобязательные условия) независимо от `scoring_version`, который\nверсионирует только формулу `relevance`/`coverage` (Phase 6.1). Как и\n`scoring_version` в `ScoringResult`, ставится кодом по умолчанию, не\nмоделью.",
+  "properties": {
+    "gate_version": {
+      "default": "gate-v1",
+      "title": "Gate Version",
+      "type": "string"
+    },
+    "passed": {
+      "title": "Passed",
+      "type": "boolean"
+    },
+    "profile_quality_score": {
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Profile Quality Score",
+      "type": "integer"
+    },
+    "reason": {
+      "minLength": 1,
+      "title": "Reason",
+      "type": "string"
+    }
+  },
+  "required": [
+    "passed",
+    "profile_quality_score",
+    "reason"
+  ],
+  "title": "TalentPoolDecision",
+  "type": "object"
+}

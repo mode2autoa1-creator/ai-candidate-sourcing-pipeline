@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Провалидированный ответ `send_candidate_report`.",
+  "properties": {
+    "telegram_message_id": {
+      "exclusiveMinimum": 0,
+      "title": "Telegram Message Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "telegram_message_id"
+  ],
+  "title": "SendReportResponse",
+  "type": "object"
+}

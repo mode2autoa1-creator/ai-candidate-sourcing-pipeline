@@ -1,0 +1,165 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# CI не выполняет production deployment (BUILD_SPEC §16.5).
+
+jobs:
+  quality:
+    name: Lint, types, tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -e ".[dev]"
+
+      - name: Ruff
+        run: ruff check .
+
+      - name: Mypy
+        run: mypy src/
+
+      - name: Pytest
+        run: pytest
+
+      # Схемы в schemas/ порождаются из Pydantic-моделей и руками не правятся.
+      # Расхождение = кто-то изменил модель и не перегенерировал (ADR — источник
+      # истины модель, не файл схемы).
+      - name: Schema drift
+        run: python scripts/generate_schemas.py --check
+
+  security:
+    name: Security smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Секреты не должны существовать в репозитории — ни сейчас, ни в истории.
+      - name: No tracked secrets
+        run: |
+          set -e
+          fail=0
+          for pattern in '\.env$' '\.session' '\.sqlite3' '^data/' '^config/sources\.yaml' '^config/filters\.yaml' '^config/vacancies/.*\.ya?ml$'; do
+            if git ls-files | grep -E "$pattern"; then
+              echo "::error::Файл, соответствующий '$pattern', отслеживается git. См. SECURITY.md"
+              fail=1
+            fi
+          done
+          exit $fail
+
+      # deepseek-chat перестаёт работать 2026-07-24 (ADR-0010).
+      # Проверяем только исполняемую/runtime-конфигурацию (`src/`, `prompts/`,
+      # `n8n/`, `config/`) — `.md` явно исключён (--exclude), потому что
+      # `n8n/workflows/DESIGN.md`/`README.md` намеренно обсуждают старое имя
+      # как историю миграции (ADR-0010), это не ошибка. Опасно оно только там,
+      # где реально ИСПОЛНЯЕТСЯ (Python-код, n8n workflow JSON, prompt-шаблоны,
+      # YAML-конфиги) — исправлено Stage 0.9 деплой-аудита (2026-07-21):
+      # раньше `.md` не исключался и ложно ловил документацию.
+      - name: No deprecated model name
+        run: |
+          if grep -rn --exclude='*.md' -e 'deepseek-chat' -e 'deepseek-reasoner' \
+               src/ prompts/ n8n/ config/ 2>/dev/null; then
+            echo "::error::deepseek-chat/reasoner отключены 2026-07-24. Использовать deepseek-v4-flash. См. ADR-0010"
+            exit 1
+          fi
+
+      - name: Placeholders only in .env.example
+        run: |
+          if grep -Ev '^\s*#|^\s*$' .env.example | grep -Eiv 'replace_me|CHANGE_ME|=0+$|=\+0+$|=(true|false|INFO|[0-9]+)$|^N8N_BASE_URL=|^N8N_NETWORK_NAME=|^N8N_.*_PATH=|^TELETHON_SESSION_PATH=|^DATABASE_PATH=|^HEARTBEAT_PATH=' ; then
+            echo "::error::.env.example похоже содержит реальное значение"
+            exit 1
+          fi
+
+  docker:
+    name: Docker build and hardening
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Digest base image закреплён и реально резолвится (Stage 0.8, владелец
+      # подтвердил успешный `docker build --platform linux/amd64` 2026-07-21,
+      # Stage 0.9) — `continue-on-error` снят: сборка теперь обязана падать
+      # красным, если образ не собрался, а не молча продолжать CI зелёным.
+      # `--platform linux/amd64` — явно, не только "потому что раннер уже
+      # amd64" (requirement Stage 0.9: ясность, не только совпадение).
+      - name: Build image
+        id: build
+        run: docker build --platform linux/amd64 -t candidate-parser:ci .
+
+      - name: Container runs as non-root
+        run: |
+          uid=$(docker run --rm --entrypoint id candidate-parser:ci -u)
+          echo "UID=$uid"
+          [ "$uid" != "0" ] || { echo "::error::контейнер работает от root"; exit 1; }
+
+      - name: No secrets in image history
+        run: |
+          if docker history --no-trunc candidate-parser:ci | grep -Ei 'api_hash|api_key|token|hmac_secret|password'; then
+            echo "::error::похоже, секрет попал в слои образа"
+            exit 1
+          fi
+
+      # Safe image smoke verification (Stage 0.9, 2026-07-21) — БЕЗ Telegram/
+      # n8n/внешних сервисов, БЕЗ секретов, БЕЗ реального ENTRYPOINT (parser
+      # не запускается: только `python -c "import ..."` через --entrypoint
+      # python, реальный `candidate_parser.main.main()` вызывается только под
+      # `if __name__ == "__main__":`, обычный import его не исполняет).
+      # Ни один сервис не остаётся работать: каждый `docker run` — `--rm` и
+      # завершается сразу после команды.
+      - name: Image smoke verification
+        run: |
+          set -e
+
+          arch=$(docker run --rm --entrypoint python candidate-parser:ci -c "import platform; print(platform.machine())")
+          os=$(docker run --rm --entrypoint python candidate-parser:ci -c "import platform; print(platform.system().lower())")
+          echo "Architecture=$arch OS=$os"
+          [ "$arch" = "x86_64" ] || { echo "::error::неверная архитектура образа: $arch (ожидался linux/amd64)"; exit 1; }
+          [ "$os" = "linux" ] || { echo "::error::неверная ОС образа: $os"; exit 1; }
+
+          uid=$(docker run --rm --entrypoint id candidate-parser:ci -u)
+          gid=$(docker run --rm --entrypoint id candidate-parser:ci -g)
+          echo "UID=$uid GID=$gid"
+          [ "$uid" = "10001" ] && [ "$gid" = "10001" ] || {
+            echo "::error::UID:GID образа ($uid:$gid) не совпадает с docker-compose.yml (10001:10001)"
+            exit 1
+          }
+
+          docker run --rm --network none --read-only --tmpfs /tmp \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --entrypoint python candidate-parser:ci \
+            -c "import candidate_parser, candidate_parser.main, candidate_parser.health; print('import OK:', candidate_parser.__version__)"
+
+          leaked=$(docker run --rm --entrypoint sh candidate-parser:ci -c \
+            'find /app -type f \( -iname "*.env" -o -iname "*.session*" -o -iname "*.sqlite3" \) 2>/dev/null')
+          if [ -n "$leaked" ]; then
+            echo "::error::в образе найдены файлы session/env/sqlite: $leaked"
+            exit 1
+          fi
+
+      # Требует .env и внешней сети n8n — обе недоступны в CI.
+      - name: Compose config
+        continue-on-error: true
+        run: docker compose config >/dev/null
+
+      # Parser не имеет входящих запросов и не должен публиковать порты.
+      - name: Parser publishes no ports
+        run: |
+          if grep -Eq '^\s*ports:' docker-compose.yml; then
+            echo "::error::parser не должен публиковать порты. См. SECURITY.md §6"
+            exit 1
+          fi

@@ -1,0 +1,146 @@
+{
+  "_readme": "Regression-набор формулы скоринга (ADR-0005). Эти шесть профилей — прямые требования PROJECT_LOGIC §17 и §18. Наивная сумма баллов проваливает 3 из 6. Тест на этом наборе НЕ ДОЛЖЕН краснеть никогда. Phase 6.1: явное поле triggered_disqualifiers добавлено в каждый профиль (везде пусто — эти 6 профилей не про disqualifiers, отдельные тесты для disqualifier/conflict-разделения — tests/unit/test_matching_scoring.py), ожидаемые числа/decision не менялись.",
+  "_weights": {
+    "role": 35,
+    "must_have": 25,
+    "experience": 15,
+    "industry": 10,
+    "location": 10,
+    "language": 5
+  },
+  "_formula": {
+    "available": "сумма весов осей, где состояние != unknown",
+    "earned": "сумма весов осей, где состояние == match",
+    "relevance": "100 * earned / available   (0 если available == 0)",
+    "coverage": "available",
+    "note": "unknown вне знаменателя, conflict в знаменателе"
+  },
+  "_vacancy": {
+    "id": "bdm_edtech_portugal",
+    "notification_threshold": 70,
+    "min_coverage": 40
+  },
+  "profiles": [
+    {
+      "id": "full_mini_resume",
+      "spec_ref": "PROJECT_LOGIC §17 формат 1",
+      "description": "Полное мини-резюме: BDM, EdTech, Португалия",
+      "axes": {
+        "role": "match",
+        "must_have": "match",
+        "experience": "match",
+        "industry": "match",
+        "location": "match",
+        "language": "match"
+      },
+      "expect": {
+        "relevance": 100,
+        "coverage": 100,
+        "decision": "report"
+      },
+      "triggered_disqualifiers": []
+    },
+    {
+      "id": "short_strong",
+      "spec_ref": "PROJECT_LOGIC §17 формат 2",
+      "description": "Open to work. Senior affiliate manager, Portugal.",
+      "note": "Наивная сумма даёт 45 при пороге 70 → отчёта нет. Это дефект G-01.",
+      "axes": {
+        "role": "match",
+        "must_have": "unknown",
+        "experience": "unknown",
+        "industry": "unknown",
+        "location": "match",
+        "language": "unknown"
+      },
+      "expect": {
+        "relevance": 100,
+        "coverage": 45,
+        "decision": "report"
+      },
+      "triggered_disqualifiers": []
+    },
+    {
+      "id": "indirect",
+      "spec_ref": "PROJECT_LOGIC §17 формат 3",
+      "description": "My contract ends next month and I am exploring opportunities in fintech partnerships.",
+      "note": "Наивная сумма даёт 45 → отчёта нет. Дефект G-01.",
+      "axes": {
+        "role": "match",
+        "must_have": "unknown",
+        "experience": "unknown",
+        "industry": "match",
+        "location": "unknown",
+        "language": "unknown"
+      },
+      "expect": {
+        "relevance": 100,
+        "coverage": 45,
+        "decision": "report"
+      },
+      "triggered_disqualifiers": []
+    },
+    {
+      "id": "relocation",
+      "spec_ref": "PROJECT_LOGIC §17 формат 4",
+      "description": "Moving to Portugal in September and looking to connect with hiring teams in SaaS sales.",
+      "note": "Наивная сумма даёт 55 → отчёта нет. Дефект G-01.",
+      "axes": {
+        "role": "match",
+        "must_have": "unknown",
+        "experience": "unknown",
+        "industry": "match",
+        "location": "match",
+        "language": "unknown"
+      },
+      "expect": {
+        "relevance": 100,
+        "coverage": 55,
+        "decision": "report"
+      },
+      "triggered_disqualifiers": []
+    },
+    {
+      "id": "language_conflict",
+      "spec_ref": "PROJECT_LOGIC §9 шаг 9",
+      "description": "Сильный профиль, но английский A2 при требуемом B2 — реальный conflict",
+      "note": "conflict остаётся в знаменателе и блокирует отчёт как hard gate. Отличие от unknown.",
+      "axes": {
+        "role": "match",
+        "must_have": "match",
+        "experience": "match",
+        "industry": "match",
+        "location": "match",
+        "language": "conflict"
+      },
+      "expect": {
+        "relevance": 95,
+        "coverage": 100,
+        "decision": "no_report",
+        "reason": "conflict"
+      },
+      "triggered_disqualifiers": []
+    },
+    {
+      "id": "single_keyword",
+      "spec_ref": "PROJECT_LOGIC §18",
+      "description": "I worked with sales teams while building a CRM — одно совпавшее слово",
+      "note": "relevance=100, но отчёта нет: защищает coverage (35 < 40), а не порог relevance.",
+      "axes": {
+        "role": "match",
+        "must_have": "unknown",
+        "experience": "unknown",
+        "industry": "unknown",
+        "location": "unknown",
+        "language": "unknown"
+      },
+      "expect": {
+        "relevance": 100,
+        "coverage": 35,
+        "decision": "no_report",
+        "reason": "coverage"
+      },
+      "triggered_disqualifiers": []
+    }
+  ]
+}

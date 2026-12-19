@@ -1,0 +1,113 @@
+{
+  "$defs": {
+    "WorkMode": {
+      "description": "Формат работы вакансии/кандидата.",
+      "enum": [
+        "remote",
+        "hybrid",
+        "office"
+      ],
+      "title": "WorkMode",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Одна активная вакансия. В новом формате — один YAML-файл на вакансию.\n\nПороги решения об отчёте (`notification_threshold`, `min_coverage`,\n`report_cooldown_days`) относятся к скорингу Phase 6, но задаются на вакансии,\nпоэтому живут в её контракте. Значения по умолчанию совпадают с\n`PROJECT_LOGIC §8 шаг 11`.",
+  "properties": {
+    "accepted_locations": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Accepted Locations",
+      "type": "array"
+    },
+    "accepted_work_modes": {
+      "items": {
+        "$ref": "#/$defs/WorkMode"
+      },
+      "title": "Accepted Work Modes",
+      "type": "array"
+    },
+    "active": {
+      "default": true,
+      "title": "Active",
+      "type": "boolean"
+    },
+    "disqualifiers": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Disqualifiers",
+      "type": "array"
+    },
+    "id": {
+      "pattern": "^[a-z0-9_]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "min_coverage": {
+      "default": 40,
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Min Coverage",
+      "type": "integer"
+    },
+    "minimum_experience_years": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Minimum Experience Years",
+      "type": "integer"
+    },
+    "must_have": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Must Have",
+      "type": "array"
+    },
+    "nice_to_have": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Nice To Have",
+      "type": "array"
+    },
+    "notification_threshold": {
+      "default": 70,
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Notification Threshold",
+      "type": "integer"
+    },
+    "report_cooldown_days": {
+      "default": 30,
+      "minimum": 0,
+      "title": "Report Cooldown Days",
+      "type": "integer"
+    },
+    "role_aliases": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Role Aliases",
+      "type": "array"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "title"
+  ],
+  "title": "VacancyConfig",
+  "type": "object"
+}

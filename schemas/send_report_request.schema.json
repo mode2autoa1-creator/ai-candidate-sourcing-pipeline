@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Полезная нагрузка запроса `send_candidate_report`.",
+  "properties": {
+    "report_html": {
+      "minLength": 1,
+      "title": "Report Html",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1.2",
+      "title": "Schema Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "report_html"
+  ],
+  "title": "SendReportRequest",
+  "type": "object"
+}

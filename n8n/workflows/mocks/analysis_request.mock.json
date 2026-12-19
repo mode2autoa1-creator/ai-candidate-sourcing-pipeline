@@ -1,0 +1,41 @@
+{
+  "schema_version": "1.2",
+  "request_id": "mock-req-00000000-0000-0000-0000-000000000001",
+  "source": {
+    "id": "it_jobs_chat",
+    "name": "IT Jobs (synthetic source)"
+  },
+  "message": {
+    "source_id": "it_jobs_chat",
+    "chat_id": -1009999999999,
+    "message_id": 12345,
+    "text": "Ищу работу Python-разработчиком. 5 лет опыта, Django/FastAPI. Готов на remote или Португалия. @synthetic_user",
+    "published_at": "2026-07-19T10:00:00Z",
+    "author": {
+      "telegram_user_id": 777000111,
+      "username": "synthetic_user",
+      "display_name": "Synthetic Candidate"
+    },
+    "url": "https://t.me/it_jobs_chat/12345",
+    "has_attachment": false
+  },
+  "prefilter": {
+    "decision": "strong_analyze",
+    "signals": ["ищу работу", "python", "remote"]
+  },
+  "vacancies": [
+    {
+      "id": "vac_backend_py",
+      "title": "Middle Python Backend Developer",
+      "role_aliases": ["Python Developer", "Backend Engineer"],
+      "must_have": ["Python", "SQL", "REST"],
+      "nice_to_have": ["FastAPI", "Docker"],
+      "disqualifiers": [
+        { "id": "dq_1", "text": "Только офис, без удалёнки" }
+      ],
+      "minimum_experience_years": 3,
+      "accepted_locations": ["Remote", "Portugal"],
+      "accepted_work_modes": ["remote", "hybrid"]
+    }
+  ]
+}

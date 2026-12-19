@@ -1,0 +1,253 @@
+{
+  "name": "send_candidate_report",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "send-candidate-report",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "name": "Webhook",
+      "id": "webhook",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// HMAC + timestamp gate (ADR-0011). Raw body: n8n 2.13.4 confirmed — with\n// the Webhook node's \"Raw Body\" option ON, the exact request bytes arrive\n// as Base64 in $binary.data.data, NOT via $json.body (which may have been\n// re-parsed/re-serialized and would silently break the signature —\n// ADR-0011: \"подпись считается по сырому телу до парсинга\"). Fail-closed:\n// any throw here aborts this node AND the whole workflow execution\n// (Continue On Fail must stay OFF on this node — do not change it), n8n\n// responds with its own error automatically, downstream nodes (DeepSeek /\n// Telegram) never execute. TTL formula mirrors n8n/workflows/gate_reference.py\n// (tests: tests/unit/test_n8n_gate_reference.py) — do not edit one without the other.\n//\n// Env access: n8n 2.13.4 Self Hosted confirmed live (Stage 7, 2026-07-22) that\n// Code nodes run through the Task Runner, where `process` is not defined\n// (`ReferenceError: process is not defined`) — the secret must be read via\n// n8n's own `$env`, never `process.env`. `require('crypto')` is unaffected —\n// built-in module access is a separate allowlist from the `process` global.\n//\n// Return shape: mode is \"Run Once for Each Item\" — this must return a single\n// `{ json: ... }` object, not `[{ json: ... }]` (array form silently produced\n// a wrong item shape in this mode during the live Stage 7 test).\n\nconst crypto = require('crypto');\n\nconst REPLAY_WINDOW_SECONDS = 300;          // ADR-0011: symmetric ±300s\nconst PROCESSING_MARGIN_SECONDS = 10;       // gate latency, NOT clock skew\nconst MIN_TTL = PROCESSING_MARGIN_SECONDS;\nconst MAX_TTL = 2 * REPLAY_WINDOW_SECONDS + PROCESSING_MARGIN_SECONDS;\nconst SUPPORTED_SCHEMA_VERSIONS = ['1.2'];\n\nfunction reject(reason) {\n  // Единая точка отказа: ничего, кроме класса причины, не логируется/не выбрасывается\n  // наружу (SECURITY.md §5 — не PII/секреты).\n  throw new Error('gate_rejected:' + reason);\n}\n\nconst item = $input.item;\nconst headers = (item.json && item.json.headers) || {};\n\nconst timestampHeader = headers['x-parser-timestamp'];\nconst nonceHeader = headers['x-parser-nonce'];\nconst signatureHeader = headers['x-parser-signature'];\nconst schemaVersionHeader = headers['x-parser-schema-version'];\n\nif (!timestampHeader || !nonceHeader || !signatureHeader || !schemaVersionHeader) {\n  reject('missing_header');\n}\nif (SUPPORTED_SCHEMA_VERSIONS.indexOf(schemaVersionHeader) === -1) {\n  reject('unsupported_schema_version');\n}\n\nconst ts = parseInt(timestampHeader, 10);\nif (!Number.isInteger(ts) || String(ts) !== String(timestampHeader).trim()) {\n  reject('timestamp_not_integer');\n}\n\nconst now = Math.floor(Date.now() / 1000);\nif (Math.abs(now - ts) > REPLAY_WINDOW_SECONDS) {\n  reject('timestamp_out_of_window');\n}\n\n// Raw body as confirmed on n8n 2.13.4: Base64 string under $binary.data.data.\nconst base64Body = item.binary && item.binary.data && item.binary.data.data;\nif (!base64Body) {\n  reject('raw_body_unavailable');\n}\nconst rawBytes = Buffer.from(base64Body, 'base64');\n\nconst secretEnv = $env.PARSER_N8N_HMAC_SECRET;\nif (!secretEnv) {\n  reject('hmac_secret_not_configured');\n}\nconst secret = Buffer.from(secretEnv, 'utf8');\n\nconst prefix = Buffer.from(`${ts}.${nonceHeader}.`, 'ascii');\nconst canonical = Buffer.concat([prefix, rawBytes]);\nconst expectedSignature = crypto.createHmac('sha256', secret).update(canonical).digest('hex');\n\nconst providedSigBuf = Buffer.from(String(signatureHeader), 'utf8');\nconst expectedSigBuf = Buffer.from(expectedSignature, 'utf8');\nif (\n  providedSigBuf.length !== expectedSigBuf.length ||\n  !crypto.timingSafeEqual(providedSigBuf, expectedSigBuf)\n) {\n  reject('signature_mismatch');\n}\n\nlet parsedBody;\ntry {\n  parsedBody = JSON.parse(rawBytes.toString('utf8'));\n} catch (e) {\n  reject('body_not_valid_json');\n}\n\n// TTL — доказанная формула (ADR-0012, n8n/workflows/gate_reference.py::compute_nonce_ttl):\n// не константа, зависит от того, сколько ещё осталось окна ±300с у ЭТОГО ts.\nconst remaining = (ts + REPLAY_WINDOW_SECONDS) - now;\nconst rawTtl = remaining + PROCESSING_MARGIN_SECONDS;\nconst ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, rawTtl));\n\nreturn {\n  json: {\n    ts: ts,\n    nonce: nonceHeader,\n    ttl: ttl,\n    request: parsedBody,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "continueOnFail": false,
+      "name": "Verify HMAC + parse body",
+      "id": "hmac_gate",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "incr",
+        "key": "=nonce:{{ $json.nonce }}",
+        "expire": true,
+        "ttl": "={{ $json.ttl }}"
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "continueOnFail": false,
+      "name": "Nonce gate (Redis INCR+EXPIRE)",
+      "credentials": {
+        "redis": {
+          "id": "REPLACE_WITH_REDIS_CREDENTIAL_ID",
+          "name": "Redis nonce store (ADR-0012)"
+        }
+      },
+      "id": "redis_incr",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "nonce-fresh-check",
+              "leftValue": "={{ Object.values($json)[0] }}",
+              "rightValue": 1,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "name": "Nonce fresh? (count == 1)",
+      "id": "if_fresh",
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "SET_REPORT_CHAT_ID_IN_N8N",
+        "text": "={{ $('Verify HMAC + parse body').first().json.request.report_html }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1,
+      "continueOnFail": false,
+      "retryOnFail": false,
+      "name": "Telegram sendMessage (no retry)",
+      "credentials": {
+        "telegramApi": {
+          "id": "REPLACE_WITH_TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram bot (report channel)"
+        }
+      },
+      "id": "telegram_send",
+      "position": [
+        880,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Извлечь telegram_message_id из ответа Telegram Bot API. Невалидный/\n// отрицательный message_id → throw (fail-closed, без retry — requirement 5:\n// отправка отчёта необратима, повтор рискует дублем, ADR-0008).\n//\n// result?.result?.message_id is the shape n8n's Telegram node returns\n// (raw Bot API sendMessage response); result?.message_id is a defensive\n// fallback for a flatter shape — never observed in practice on 2.13.4,\n// kept because it costs nothing and fails closed either way.\n\nconst result = $json;\nconst messageId = result?.result?.message_id ?? result?.message_id;\nif (!Number.isInteger(messageId) || messageId <= 0) {\n  throw new Error('telegram_message_id_missing_or_invalid');\n}\nreturn { json: { telegram_message_id: messageId } };\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "continueOnFail": false,
+      "name": "Extract telegram_message_id",
+      "id": "extract_id",
+      "position": [
+        1100,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "name": "Respond 200 (sent)",
+      "id": "respond_ok",
+      "position": [
+        1320,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {error: 'replay_detected'} }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "name": "Respond 401 (replay)",
+      "id": "respond_replay",
+      "position": [
+        880,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC + parse body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC + parse body": {
+      "main": [
+        [
+          {
+            "node": "Nonce gate (Redis INCR+EXPIRE)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nonce gate (Redis INCR+EXPIRE)": {
+      "main": [
+        [
+          {
+            "node": "Nonce fresh? (count == 1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nonce fresh? (count == 1)": {
+      "main": [
+        [
+          {
+            "node": "Telegram sendMessage (no retry)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401 (replay)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram sendMessage (no retry)": {
+      "main": [
+        [
+          {
+            "node": "Extract telegram_message_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract telegram_message_id": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 (sent)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "description": "ADR-0003/0008/0011/0012. Настройки перед активацией: n8n/workflows/DESIGN.md «Инструкция импорта». chatId и все credentials подставляются вручную после импорта."
+  }
+}

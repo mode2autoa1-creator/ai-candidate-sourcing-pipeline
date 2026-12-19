@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Результат детерминированного скоринга одной вакансии (ADR-0005).\n\nДве РАЗДЕЛЬНЫЕ величины, не одна (наивная сумма запрещена):\n- `relevance` — `100 * earned / available` по осям, где состояние != `unknown`;\n- `coverage`  — сколько вообще известно (Σ весов осей != `unknown`), 0..100.\n\n`unknown` — вне знаменателя, `conflict` — в знаменателе (это реальное\nнесоответствие). Поэтому это РАЗНЫЕ списки с разным вкладом в числа, схлопывать\nнельзя. Решение об отчёте (`relevance >= notification_threshold` И\n`coverage >= min_coverage`) принимает Phase 6 — здесь только результат.\n`scoring_version` версионирует формулу (меняется вместе с regression-тестами).",
+  "properties": {
+    "conflicts": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Conflicts",
+      "type": "array"
+    },
+    "coverage": {
+      "maximum": 100,
+      "minimum": 0,
+      "title": "Coverage",
+      "type": "integer"
+    },
+    "matched": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Matched",
+      "type": "array"
+    },
+    "relevance": {
+      "maximum": 100.0,
+      "minimum": 0.0,
+      "title": "Relevance",
+      "type": "number"
+    },
+    "scoring_version": {
+      "default": "scoring-v1",
+      "title": "Scoring Version",
+      "type": "string"
+    },
+    "unknown": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Unknown",
+      "type": "array"
+    },
+    "vacancy_id": {
+      "pattern": "^[a-z0-9_]+$",
+      "title": "Vacancy Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "vacancy_id",
+    "relevance",
+    "coverage"
+  ],
+  "title": "ScoringResult",
+  "type": "object"
+}

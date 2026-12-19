@@ -1,0 +1,84 @@
+# Детерминированный дистрибутив для Docker-сборки (Stage 0.9 деплой-аудита,
+# 2026-07-21). НЕ заменяет pyproject.toml — тот остаётся единственным
+# источником истины о ТОМ, какие пакеты являются зависимостями (`dependencies
+# = [...]`, верхние границы, BUILD_SPEC §5.2). Этот файл фиксирует ТОЛЬКО
+# конкретную версию внутри уже объявленного диапазона — если диапазон в
+# pyproject.toml когда-нибудь станет несовместим со значением здесь, `pip
+# install -c constraints.txt .` упадёт с понятной ошибкой, а не тихо уедет
+# на другую версию (см. Dockerfile, requirement «не должно быть тихого
+# резолва новых версий»).
+#
+# Не Poetry/uv-lock: обычный pip-constraints файл (`pip install -c
+# constraints.txt`) — новый инструмент не понадобился, pyproject.toml
+# остаётся авторитетным.
+#
+# Покрывает весь runtime-транзитивный граф (прямые зависимости из
+# pyproject.toml + всё, что они тянут за собой) — ничего не зависит от
+# резолва "на лету" при будущей пересборке.
+#
+# Как сгенерировано (2026-07-21), БЕЗ Docker/pip-tools, реальным резолвером
+# pip (25.3) против настоящих метаданных PyPI, НЕ придумано:
+#
+#   1) Пакеты, у которых есть wheel хотя бы для linux/amd64 cp312 — резолв
+#      строго под целевую платформу/Python, даже с этого (arm64/macOS,
+#      Python 3.14) хоста:
+#        pip install --dry-run --ignore-installed \
+#          --python-version 3.12 --implementation cp --abi cp312 \
+#          --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64 \
+#          --platform linux_x86_64 --only-binary=:all: \
+#          "pydantic>=2.13,<3.0" "httpx>=0.28,<0.29" "PyYAML>=6.0,<7.0" \
+#          "aiosqlite>=0.22,<0.23"
+#
+#   2) `telethon` и его чисто-Python зависимость `pyaes` — у `pyaes` НЕТ
+#      wheel-файла НИ ДЛЯ ОДНОЙ платформы (только sdist, подтверждено прямым
+#      запросом к PyPI JSON API: https://pypi.org/pypi/pyaes/json), поэтому
+#      шаг (1) для telethon-ветки падает («--only-binary=:all: обязателен
+#      вместе с --python-version/--platform, а pyaes ему не удовлетворяет
+#      никогда»). `telethon`/`pyaes`/`rsa`/`pyasn1` — чистый Python без
+#      компилируемых расширений, поэтому версия, резолвнутая ЛОКАЛЬНО (без
+#      --platform/--python-version), совпадает с той, что резолвилась бы на
+#      linux/amd64 cp312 — именно версия одинакова везде, отличается только
+#      выбор конкретного wheel/sdist-файла, что на сборку не влияет для
+#      чистого Python:
+#        pip install --dry-run --ignore-installed "telethon>=1.44,<2.0"
+#
+#   3) Build-backend (`pyproject.toml`, `[build-system] requires =
+#      ["setuptools>=68"]`) — резолвится тем же методом, что шаг (1), и
+#      применяется через `PIP_CONSTRAINT` (Dockerfile), чтобы version pin
+#      действовал и на build-isolation-этап, не только на runtime-установку:
+#        pip install --dry-run --ignore-installed \
+#          --python-version 3.12 --implementation cp --abi cp312 \
+#          --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64 \
+#          --platform linux_x86_64 --only-binary=:all: "setuptools>=68"
+#
+# Обновлять: при изменении диапазона в pyproject.toml — перегенерировать
+# ЭТИМ ЖЕ методом (не руками поднимать версию точечно) и перепроверить
+# реальной Docker-сборкой (docs/DEPLOYMENT_RUNBOOK.md, Stage 0b). Хэши
+# сознательно не используются (pip `--require-hashes`) — версийного pin'а
+# достаточно для решения проблемы дрейфа среды между пересборками; хэши
+# добавляют supply-chain tamper-detection, отдельную задачу, не запрошенную
+# этим проходом, и потребовали бы отдельного хэша под каждую платформу.
+
+# --- build-backend (pyproject.toml [build-system]) --------------------------
+setuptools==83.0.0
+
+# --- прямые runtime-зависимости (pyproject.toml `dependencies`) -------------
+telethon==1.44.0
+pydantic==2.13.4
+httpx==0.28.1
+PyYAML==6.0.3
+aiosqlite==0.22.1
+
+# --- транзитивные runtime-зависимости ---------------------------------------
+annotated-types==0.7.0
+anyio==4.14.2
+certifi==2026.6.17
+h11==0.16.0
+httpcore==1.0.9
+idna==3.18
+pyaes==1.6.1
+pyasn1==0.6.4
+pydantic-core==2.46.4
+rsa==4.9.1
+typing-extensions==4.16.0
+typing-inspection==0.4.2

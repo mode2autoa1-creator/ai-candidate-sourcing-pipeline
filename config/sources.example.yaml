@@ -1,0 +1,38 @@
+# Белый список источников.
+#
+# Парсер читает ТОЛЬКО перечисленные здесь чаты. Любой другой chat_id
+# игнорируется до чтения содержимого (BUILD_SPEC §8.1).
+#
+# Скопировать в config/sources.yaml и подставить реальные chat_id.
+# config/sources.yaml в .gitignore — настоящие chat_id в репозиторий не попадают.
+#
+# Как узнать chat_id: переслать сообщение из чата боту @userinfobot,
+# либо посмотреть в логах parser при dry-run.
+# У супергрупп и каналов chat_id отрицательный и начинается с -100.
+
+sources:
+  - id: example_general_jobs
+    name: Example Jobs Chat
+    telegram_chat_id: -1000000000001   # ЗАГЛУШКА
+    enabled: true
+    languages: [en, ru]
+    category: general_jobs
+
+  - id: example_it_community
+    name: Example IT Community
+    telegram_chat_id: -1000000000002   # ЗАГЛУШКА
+    enabled: true
+    languages: [en]
+    category: it
+
+  # Выключенный источник остаётся в конфиге, но не читается.
+  # Так удобнее временно отключить шумный чат, не теряя настройку.
+  - id: example_disabled
+    name: Example Disabled Source
+    telegram_chat_id: -1000000000003   # ЗАГЛУШКА
+    enabled: false
+    languages: [ru]
+    category: general_jobs
+
+# Аккаунт должен состоять в этих чатах ЗАРАНЕЕ и вручную.
+# Автоматическое вступление запрещено (BUILD_SPEC §8.4).

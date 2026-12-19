@@ -1,0 +1,255 @@
+{
+  "_readme": "Стартовый калибровочный корпус. Собран при gap analysis до разработки. Phase 9 требует дополнить до 100+ реальными обезличенными сообщениями. Все тексты синтетические, реальных людей и chat_id нет.",
+  "_fields": {
+    "label": "candidate | vacancy | agency | ad | discussion",
+    "expect_analyze": "должно ли сообщение дойти до DeepSeek (решение префильтра)",
+    "trap": "контрпример из ADR-0009: содержит негативное слово, но это настоящий кандидат"
+  },
+  "messages": [
+    {
+      "id": "c01",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "Open to work. Senior Backend Developer, 7 years, Python, FastAPI, AWS, currently in Lisbon, open to hybrid roles."
+    },
+    {
+      "id": "c02",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "Looking for a job as Business Development Manager. 6 years in business development, EdTech, based in Portugal. CV attached."
+    },
+    {
+      "id": "c03",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "Open to work. Senior affiliate manager, Portugal."
+    },
+    {
+      "id": "c04",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "My contract ends next month and I am exploring opportunities in fintech partnerships."
+    },
+    {
+      "id": "c05",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "Moving to Portugal in September and looking to connect with hiring teams in SaaS sales."
+    },
+    {
+      "id": "c06",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "Available for work from October. QA Automation, 4 yrs, Playwright, TypeScript. Remote only. linkedin.com/in/someone"
+    },
+    {
+      "id": "c07",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "Ищу работу. Product Manager, 5 лет опыта, финтех, Лиссабон, рассматриваю гибрид и удалёнку."
+    },
+    {
+      "id": "c08",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "В поиске работы. Affiliate manager, 3 года в EdTech, Португалия. Открыт к предложениям."
+    },
+    {
+      "id": "c09",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "Рассматриваю предложения по позиции BDM. Опыт B2B продаж более пяти лет, английский C1."
+    },
+    {
+      "id": "c10",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "Готов к релокации на Португалия. Senior Java разработчик, 8 лет, Spring, Kafka."
+    },
+    {
+      "id": "t01",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": true,
+      "text": "Ищу работу junior QA. Недавно закончил обучение, готов к тестовым заданиям."
+    },
+    {
+      "id": "t02",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": true,
+      "text": "Прошёл курсы по аналитике данных, ищу первую работу. SQL, Python, Tableau."
+    },
+    {
+      "id": "t03",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": true,
+      "text": "Open to work — looking for a vacancy as Sales Manager in Lisbon, 4 years B2B."
+    },
+    {
+      "id": "t04",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": true,
+      "text": "Ищу новую позицию. Раньше работала в рекрутинговом агентстве, теперь хочу в продуктовую компанию. HR generalist, 6 лет."
+    },
+    {
+      "id": "t05",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": true,
+      "text": "Я преподаю английский и ищу работу тьютором. Обучение взрослых, 5 лет опыта, Лиссабон."
+    },
+    {
+      "id": "v01",
+      "label": "vacancy",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "We are hiring a Senior Java Developer. Send your CV to hr@company.com"
+    },
+    {
+      "id": "v02",
+      "label": "vacancy",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Job opening: Business Development Manager, EdTech, Lisbon. 3+ years experience required. Send us your CV."
+    },
+    {
+      "id": "v03",
+      "label": "vacancy",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Открыта вакансия: Product Manager, Португалия, от 3 лет опыта. Резюме присылайте в личку."
+    },
+    {
+      "id": "v04",
+      "label": "vacancy",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Ищем в команду Python-разработчика, 5 лет опыта, FastAPI, AWS. Офис в Лиссабоне, релокация за счёт компании."
+    },
+    {
+      "id": "v05",
+      "label": "vacancy",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Looking for candidates for a Senior QA role. Remote, competitive salary."
+    },
+    {
+      "id": "a01",
+      "label": "agency",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "We have several developers available for outsourcing. Python, Java, React. Contact us."
+    },
+    {
+      "id": "a02",
+      "label": "agency",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Recruitment agency services: we find IT specialists in 2 weeks. Our candidates are pre-screened."
+    },
+    {
+      "id": "a03",
+      "label": "agency",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Наше агентство предлагает услуги по подбору персонала в Португалии. Работаем с EdTech."
+    },
+    {
+      "id": "s01",
+      "label": "ad",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Курсы по Python с нуля до Middle за 6 месяцев! Помощь с трудоустройством. Скидка 30%."
+    },
+    {
+      "id": "s02",
+      "label": "ad",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Paid promotion: boost your Telegram channel. 10k subscribers guaranteed."
+    },
+    {
+      "id": "s03",
+      "label": "ad",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Продажа услуг по оформлению ВНЖ в Португалии. Быстро и надёжно. Реклама."
+    },
+    {
+      "id": "d01",
+      "label": "discussion",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Кто-нибудь знает хорошего стоматолога в Лиссабоне?"
+    },
+    {
+      "id": "d02",
+      "label": "discussion",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Guys, what's the weather like in Paphos in November?"
+    },
+    {
+      "id": "d03",
+      "label": "discussion",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "I worked with sales teams while building a CRM. It was an interesting project."
+    },
+    {
+      "id": "d04",
+      "label": "discussion",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Поздравляю всех с наступающим! Отличного года всем."
+    },
+    {
+      "id": "d05",
+      "label": "discussion",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Кто пользовался Bank of Portugal? Как там с открытием счёта для ИП?"
+    },
+    {
+      "id": "d06",
+      "label": "discussion",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Наша команда закрыла квартал на 120%. Всем спасибо за работу!"
+    },
+    {
+      "id": "b01",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "Хочу сменить работу, надоел текущий проект. Пишу на Go последние 4 года."
+    },
+    {
+      "id": "b02",
+      "label": "discussion",
+      "expect_analyze": false,
+      "trap": false,
+      "text": "Ищу работу мечты, но пока не знаю какую. Может кто подскажет направление?"
+    },
+    {
+      "id": "b03",
+      "label": "candidate",
+      "expect_analyze": true,
+      "trap": false,
+      "text": "Freelance UI/UX designer, 6 yrs, Figma. Taking new projects from November. Portfolio: behance.net/xxx"
+    }
+  ]
+}

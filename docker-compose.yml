@@ -1,0 +1,104 @@
+# Parser подключается к УЖЕ РАБОТАЮЩЕМУ n8n. Мы его не разворачиваем и не трогаем.
+#
+# Перед первым запуском:
+#   1. узнать имя внешней сети n8n:  docker network ls
+#   2. подставить его в networks.n8n_network.name ниже
+#   3. первичная авторизация Telethon — см. README «Первый запуск»
+#
+# Проверка:  docker compose config
+
+services:
+  parser:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: candidate-parser:0.1.0   # не latest (BUILD_SPEC §16.2)
+    container_name: candidate-parser
+    restart: unless-stopped
+
+    env_file: .env
+
+    # --- Hardening (SECURITY.md §6) ---
+    user: "10001:10001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+    # read_only: true → нужен writable /tmp. noexec/nosuid, чтобы он не стал
+    # площадкой для запуска чего-либо.
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+
+    volumes:
+      # Telethon session. Полный доступ к аккаунту — отдельный volume.
+      - parser_session:/session
+      # SQLite + бэкапы. Содержит PII кандидатов.
+      - parser_data:/data
+      # Конфиги только на чтение: контейнер не должен их менять.
+      - ./config:/app/config:ro
+
+    # ПОРТЫ НЕ ПУБЛИКУЮТСЯ. У parser нет входящих запросов.
+    # Появление ports: здесь — ошибка, CI это проверяет.
+
+    networks:
+      - n8n_network
+
+    # Лимиты: parser не должен уронить n8n, если что-то пойдёт не так.
+    # Профиль нагрузки лёгкий: 3-5 чатов, сотни сообщений в день.
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "0.50"
+        reservations:
+          memory: 128M
+
+    # Логи не растут бесконечно (PROJECT_LOGIC §20).
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  parser_session:
+    name: candidate_parser_session
+  parser_data:
+    name: candidate_parser_data
+
+networks:
+  # Внешняя сеть уже существующего n8n. НЕ создаём её тут.
+  #
+  # ИСПРАВЛЕНО (аудит 2026-07-21, Stage 0.6): было `CHANGE_ME_n8n_network` —
+  # литеральный плейсхолдер без fail-fast для `docker compose config`/`up`
+  # (только для `docker compose build`, который вообще не трогает networks:).
+  # Теперь — обязательная Compose-переменная: без неё `config`/`up` падают
+  # сразу с понятной ошибкой. Значение — в `.env` (см. `.env.example`), НЕ
+  # читается Python-кодом (bootstrap.py) — это чисто Compose-уровневая
+  # настройка.
+  #
+  # АРХИТЕКТУРА ПОДТВЕРЖДЕНА (Stage 0.7, 2026-07-21): n8n на production-сервере
+  # подключён только к стандартной default `bridge` сети (Stage 0.2) — своей
+  # пользовательской сети у него не было. Решение — НЕ переделывать этот
+  # compose-файл под шаблон Redis-sidecar (сеть создаётся не здесь), а завести
+  # ОТДЕЛЬНУЮ user-defined bridge-сеть ВНЕ обоих compose-проектов
+  # (`candidate_parser_n8n_net`, рекомендованное значение `N8N_NETWORK_NAME` —
+  # см. `.env.example`) и подключить к ней уже существующий контейнер `n8n`
+  # ОТДЕЛЬНОЙ командой `docker network connect` — ровно та же живая техника,
+  # что уже используется для `n8n_nonce_net` (Redis), но это ДРУГАЯ,
+  # изолированная сеть: parser не заходит в `n8n_nonce_net`, Redis не заходит
+  # в эту сеть — только n8n состоит в обеих. `external: true` здесь остаётся
+  # верным ровно потому, что сеть создаётся ДО `docker compose up` parser'а,
+  # вне этого файла (см. `docs/DEPLOYMENT_RUNBOOK.md`, Stage 1b — точная,
+  # обратимая процедура создания сети и подключения n8n).
+  #
+  # DNS: на этой user-defined bridge-сети parser обращается к n8n по имени
+  # контейнера `n8n` (Docker embedded DNS резолвит имена контейнеров внутри
+  # общей user-defined сети автоматически) — `N8N_BASE_URL=http://n8n:5678`
+  # в `.env.example` уже отражает это, порт 5678 подтверждён Stage 0.5
+  # деплой-аудита (`docker inspect n8n`: published port 5678/tcp).
+  n8n_network:
+    external: true
+    name: ${N8N_NETWORK_NAME:?N8N_NETWORK_NAME is required, see .env.example}

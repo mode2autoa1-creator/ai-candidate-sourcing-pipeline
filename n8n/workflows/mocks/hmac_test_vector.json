@@ -1,0 +1,13 @@
+{
+  "note": "Synthetic HMAC test vector. Secret is FAKE — for cross-checking the n8n Code-node against Python integrations/signing.py only. Not a real secret.",
+  "algorithm": "hex(HMAC_SHA256(secret_utf8, canonical_prefix + body_bytes_utf8))",
+  "secret_utf8": "test-hmac-secret-DUMMY-not-a-real-secret",
+  "timestamp": 1721400000,
+  "nonce": "0123456789abcdef0123456789abcdef",
+  "schema_version": "1.2",
+  "body_bytes_utf8": "{\"schema_version\":\"1.2\",\"report_html\":\"<b>Test</b> candidate report — synthetic\"}",
+  "body_base64": "eyJzY2hlbWFfdmVyc2lvbiI6IjEuMiIsInJlcG9ydF9odG1sIjoiPGI+VGVzdDwvYj4gY2FuZGlkYXRlIHJlcG9ydCDigJQgc3ludGhldGljIn0=",
+  "body_base64_note": "n8n 2.13.4 confirmed (2026-07-20): with Webhook Raw Body ON, the exact request bytes arrive as this Base64 string under $binary.data.data — the gate JS must decode this field, never sign $json.body. body_base64 = base64(body_bytes_utf8), verified equal to what the real n8n/workflows/*.json gate produces (see n8n/workflows/DESIGN.md, 'Nonce-гейт').",
+  "canonical_prefix": "1721400000.0123456789abcdef0123456789abcdef.",
+  "expected_signature_hex": "a6a73159efed046d9609c3ba718dd66d0e30d6b3badcc070ff81835fc7580441"
+}

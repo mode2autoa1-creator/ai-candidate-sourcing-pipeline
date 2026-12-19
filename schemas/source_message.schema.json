@@ -1,0 +1,106 @@
+{
+  "$defs": {
+    "AuthorMetadata": {
+      "additionalProperties": false,
+      "description": "Публичная информация об авторе сообщения.\n\nТолько то, что Telegram отдаёт публично и что нужно рекрутингу и дедупликации\n(`BUILD_SPEC §8.5`, `§10.3`): user id, username, отображаемое имя. Все поля\nнеобязательны — бывают анонимные авторы и посты от имени канала.\n\nЧувствительные поля (телефон, email) сюда НЕ входят: их не берут из профиля,\nа только из текста сообщения на этапе анализа, и хранятся они отдельно как\nконтакты кандидата (требование 5).",
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Name"
+        },
+        "telegram_user_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Telegram User Id"
+        },
+        "username": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Username"
+        }
+      },
+      "title": "AuthorMetadata",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Одно нормализованное сообщение из allowlisted источника.\n\nФорма, которую отдаёт Telegram-адаптер (`BUILD_SPEC §5.5`) и которая уходит в\nn8n (`§10.3`). Ключ идемпотентности — `(chat_id, message_id)`.\n\n`text` хранится БЕЗ нормализации: Unicode, украинский/русский/английский и\nсмешанный текст сохраняются как есть, включая пробелы и эмодзи. Любая чистка\nдля префильтра происходит отдельно и исходный текст не портит (требование 6,\n`PROJECT_LOGIC §8 шаг 3`). Пустой текст допустим — бывают сообщения из одного\nвложения.",
+  "properties": {
+    "author": {
+      "$ref": "#/$defs/AuthorMetadata"
+    },
+    "chat_id": {
+      "title": "Chat Id",
+      "type": "integer"
+    },
+    "has_attachment": {
+      "default": false,
+      "title": "Has Attachment",
+      "type": "boolean"
+    },
+    "message_id": {
+      "exclusiveMinimum": 0,
+      "title": "Message Id",
+      "type": "integer"
+    },
+    "published_at": {
+      "format": "date-time",
+      "title": "Published At",
+      "type": "string"
+    },
+    "source_id": {
+      "pattern": "^[a-z0-9_]+$",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "text": {
+      "title": "Text",
+      "type": "string"
+    },
+    "url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Url"
+    }
+  },
+  "required": [
+    "source_id",
+    "chat_id",
+    "message_id",
+    "text",
+    "published_at",
+    "author"
+  ],
+  "title": "SourceMessage",
+  "type": "object"
+}

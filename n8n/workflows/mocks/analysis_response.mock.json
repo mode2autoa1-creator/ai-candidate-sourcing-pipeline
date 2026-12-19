@@ -1,0 +1,42 @@
+{
+  "message_class": "candidate",
+  "candidate_confidence": 0.9,
+  "language": "mixed",
+  "candidate": {
+    "name": "Synthetic Candidate",
+    "telegram_username": "synthetic_user",
+    "roles": ["Python Developer"],
+    "seniority": "middle",
+    "experience_years": 5,
+    "skills": ["Python", "Django", "FastAPI", "SQL"],
+    "industries": [],
+    "location": "Portugal",
+    "work_modes": ["remote"],
+    "languages": ["ru", "en"],
+    "salary_expectation": null,
+    "notice_period": null
+  },
+  "evidence": [
+    { "field": "roles", "quote": "Ищу работу Python-разработчиком" },
+    { "field": "experience_years", "quote": "5 лет опыта" },
+    { "field": "location", "quote": "Готов на remote или Португалия" }
+  ],
+  "vacancy_assessments": [
+    {
+      "vacancy_id": "vac_backend_py",
+      "role_verdict": "exact",
+      "axes": {
+        "role": "match",
+        "must_have": "match",
+        "experience": "match",
+        "industry": "unknown",
+        "location": "match",
+        "language": "unknown"
+      },
+      "matched": ["Python", "SQL", "REST"],
+      "conflicts": [],
+      "unknown": ["industry", "language level"],
+      "triggered_disqualifiers": []
+    }
+  ]
+}

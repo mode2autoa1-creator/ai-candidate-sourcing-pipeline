@@ -1,0 +1,27 @@
+.git/
+.github/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Секреты и данные не должны попадать в build context:
+# всё, что здесь, может осесть в слоях образа.
+.env
+.env.*
+!.env.example
+*.session*
+data/
+backups/
+*.sqlite3
+config/sources.yaml
+config/vacancies.yaml
+config/filters.yaml
+
+tests/
+docs/
+*.md
+!README.md

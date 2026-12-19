@@ -1,0 +1,379 @@
+{
+  "$defs": {
+    "AxisState": {
+      "description": "Состояние одной оси скоринга (`PROJECT_LOGIC §11.2`).\n\n`unknown` — данных нет; НЕ то же самое, что `conflict` — прямое противоречие.",
+      "enum": [
+        "match",
+        "conflict",
+        "unknown"
+      ],
+      "title": "AxisState",
+      "type": "string"
+    },
+    "CandidateProfile": {
+      "additionalProperties": false,
+      "description": "Извлечённый профиль кандидата.\n\nОтсутствие данных — строго `null`, не пустая строка и не догадка (требование 5):\nстроковые поля имеют тип `NonEmptyStr | None`, поэтому `\"\"` отвергается —\nмодель обязана вернуть `null`.",
+      "properties": {
+        "experience_years": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Experience Years"
+        },
+        "industries": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Industries",
+          "type": "array"
+        },
+        "languages": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Languages",
+          "type": "array"
+        },
+        "location": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Location"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "notice_period": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notice Period"
+        },
+        "roles": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Roles",
+          "type": "array"
+        },
+        "salary_expectation": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Salary Expectation"
+        },
+        "seniority": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Seniority"
+        },
+        "skills": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Skills",
+          "type": "array"
+        },
+        "telegram_username": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Telegram Username"
+        },
+        "work_modes": {
+          "items": {
+            "$ref": "#/$defs/WorkMode"
+          },
+          "title": "Work Modes",
+          "type": "array"
+        }
+      },
+      "title": "CandidateProfile",
+      "type": "object"
+    },
+    "Evidence": {
+      "additionalProperties": false,
+      "description": "Подтверждение вывода: имя поля + короткая цитата из исходного текста.\n\n`quote` не нормализуется — это дословный фрагмент сообщения (требование 6).\nНет evidence → значение поля обязано быть `null` (см. `CandidateProfile`).",
+      "properties": {
+        "field": {
+          "minLength": 1,
+          "title": "Field",
+          "type": "string"
+        },
+        "quote": {
+          "title": "Quote",
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "quote"
+      ],
+      "title": "Evidence",
+      "type": "object"
+    },
+    "MessageClass": {
+      "description": "Класс сообщения по версии модели (`prompts/…`, `PROJECT_LOGIC §8 шаг 6`).",
+      "enum": [
+        "candidate",
+        "vacancy",
+        "recruiter_or_agency",
+        "service_or_advertising",
+        "conversation",
+        "uncertain"
+      ],
+      "title": "MessageClass",
+      "type": "string"
+    },
+    "MessageLanguage": {
+      "description": "Определённый моделью язык сообщения.\n\nШире, чем `LanguageCode`: модель может увидеть смешанный или иной язык.\nКоды uk/ru/en совпадают с `LanguageCode`, но это разные перечисления —\nwhitelist источника и результат детекции не одно и то же.",
+      "enum": [
+        "uk",
+        "ru",
+        "en",
+        "mixed",
+        "other"
+      ],
+      "title": "MessageLanguage",
+      "type": "string"
+    },
+    "RoleVerdict": {
+      "description": "Вердикт модели о совпадении роли (ADR-0006). Не число — enum.\n\nКод превращает вердикт в баллы; модель баллов не выставляет.",
+      "enum": [
+        "exact",
+        "related",
+        "unrelated",
+        "unknown"
+      ],
+      "title": "RoleVerdict",
+      "type": "string"
+    },
+    "TriggeredDisqualifier": {
+      "additionalProperties": false,
+      "description": "Одно сработавшее исключающее условие вакансии (Phase 6.1).\n\n`disqualifier_id` — ссылка на `id` одного из\n`VacancyPromptView.disqualifiers`, отправленных именно в этом запросе, а\nНЕ пересказ текста условия: код (`integrations/n8n_client.py::\n_parse_response`) проверяет, что `disqualifier_id` реально принадлежит\nвакансии из отправленного набора, тем же способом и с тем же правом на\nровно один response-retry, что и сам `vacancy_id` (требование 5). Один\nbool здесь недостаточен (требование 4): непрозрачен и не даёт проверить,\nкакое именно условие сработало и почему.\n\n`evidence` — короткая цитата из сообщения кандидата, подтверждающая\nсрабатывание (тот же принцип, что `Evidence.quote` — не нормализуется,\nтребование 6).",
+      "properties": {
+        "disqualifier_id": {
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Disqualifier Id",
+          "type": "string"
+        },
+        "evidence": {
+          "title": "Evidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "disqualifier_id",
+        "evidence"
+      ],
+      "title": "TriggeredDisqualifier",
+      "type": "object"
+    },
+    "VacancyAssessment": {
+      "additionalProperties": false,
+      "description": "Оценка соответствия одной активной вакансии.\n\n`role_verdict` и `axes` — enum-вердикты, не числа. Итоговый score из них\nсчитает код (ADR-0006); здесь чисел нет намеренно.\n\n`triggered_disqualifiers` — обязательное поле (без значения по\nумолчанию): модель обязана вернуть пустой список, если ни одно условие\nне сработало, а не опустить поле (требование 6, Phase 6.1). Решение о\nтом, что сработавший disqualifier означает для скоринга/gate — код\n(`matching/scoring.py`), не эта модель.",
+      "properties": {
+        "axes": {
+          "$ref": "#/$defs/VacancyAxes"
+        },
+        "conflicts": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Conflicts",
+          "type": "array"
+        },
+        "matched": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Matched",
+          "type": "array"
+        },
+        "role_verdict": {
+          "$ref": "#/$defs/RoleVerdict"
+        },
+        "triggered_disqualifiers": {
+          "items": {
+            "$ref": "#/$defs/TriggeredDisqualifier"
+          },
+          "title": "Triggered Disqualifiers",
+          "type": "array"
+        },
+        "unknown": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Unknown",
+          "type": "array"
+        },
+        "vacancy_id": {
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Vacancy Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "vacancy_id",
+        "role_verdict",
+        "axes",
+        "triggered_disqualifiers"
+      ],
+      "title": "VacancyAssessment",
+      "type": "object"
+    },
+    "VacancyAxes": {
+      "additionalProperties": false,
+      "description": "Состояние шести осей скоринга для одной вакансии.\n\nВсе оси обязательны: пропуск или лишняя ось — невалидный ответ. `unknown`\nотличается от `conflict` (`PROJECT_LOGIC §11.2`).",
+      "properties": {
+        "experience": {
+          "$ref": "#/$defs/AxisState"
+        },
+        "industry": {
+          "$ref": "#/$defs/AxisState"
+        },
+        "language": {
+          "$ref": "#/$defs/AxisState"
+        },
+        "location": {
+          "$ref": "#/$defs/AxisState"
+        },
+        "must_have": {
+          "$ref": "#/$defs/AxisState"
+        },
+        "role": {
+          "$ref": "#/$defs/AxisState"
+        }
+      },
+      "required": [
+        "role",
+        "must_have",
+        "experience",
+        "industry",
+        "location",
+        "language"
+      ],
+      "title": "VacancyAxes",
+      "type": "object"
+    },
+    "WorkMode": {
+      "description": "Формат работы вакансии/кандидата.",
+      "enum": [
+        "remote",
+        "hybrid",
+        "office"
+      ],
+      "title": "WorkMode",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Провалидированный ответ модели.\n\nСодержит классификацию, `candidate_confidence`, язык, извлечённый профиль,\nevidence и пооосную оценку вакансий. НЕ содержит итогового score,\nprofile_quality_score и решения о Talent Pool — `extra=\"forbid\"` отвергнет их,\nесли модель попытается вернуть (ADR-0006, требование 4).",
+  "properties": {
+    "candidate": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CandidateProfile"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "candidate_confidence": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Candidate Confidence",
+      "type": "number"
+    },
+    "evidence": {
+      "items": {
+        "$ref": "#/$defs/Evidence"
+      },
+      "title": "Evidence",
+      "type": "array"
+    },
+    "language": {
+      "$ref": "#/$defs/MessageLanguage"
+    },
+    "message_class": {
+      "$ref": "#/$defs/MessageClass"
+    },
+    "vacancy_assessments": {
+      "items": {
+        "$ref": "#/$defs/VacancyAssessment"
+      },
+      "title": "Vacancy Assessments",
+      "type": "array"
+    }
+  },
+  "required": [
+    "message_class",
+    "candidate_confidence",
+    "language"
+  ],
+  "title": "AnalysisResponse",
+  "type": "object"
+}

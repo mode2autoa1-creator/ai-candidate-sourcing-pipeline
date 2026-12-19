@@ -1,0 +1,204 @@
+# Redis sidecar — атомарное nonce-хранилище ДЛЯ n8n webhook replay protection
+# (ADR-0012, дополняет ADR-0011). НЕ часть parser runtime: не подключается к
+# docker-compose.yml parser'а, не в его сети, не Python-зависимость.
+#
+# ПЛАН, НЕ ПРИМЕНЁН (2026-07-20): production-сервер, n8n выполняет
+# непрерывные workflow — ничего не устанавливать/не перезапускать/не менять
+# без отдельного подтверждения владельца. Этот файл готов к запуску, но
+# `docker compose ... up -d` не выполнялся ни разу.
+#
+# Сетевая топология (уточнено 2026-07-20): контейнер n8n подключён ТОЛЬКО
+# к стандартной bridge-сети Docker — внешней/user-defined сети, к которой
+# можно было бы просто присоединиться по имени, НЕТ. Поэтому план — не
+# "подключиться к существующей сети n8n" (как предполагалось раньше), а:
+#   1. создать НОВУЮ user-defined сеть (ниже, `n8n_nonce_net`, управляется
+#      ЭТИМ compose-файлом);
+#   2. Redis подключается к ней при `up -d` (автоматически, часть плана);
+#   3. n8n подключается к ТОЙ ЖЕ сети ОТДЕЛЬНОЙ командой,
+#      `docker network connect n8n_nonce_net n8n` — см. «Активация» ниже.
+#      Это ЖИВАЯ операция Docker: не требует остановки/рестарта n8n,
+#      не прерывает выполняющиеся workflow (сетевой интерфейс добавляется в
+#      network namespace контейнера на лету; n8n использует его только при
+#      следующем реальном TCP-подключении к Redis-node, ничего не должно
+#      "подхватывать" заранее). Существующее подключение n8n к default
+#      bridge НЕ трогается и не убирается — только ДОБАВЛЯЕТСЯ второе.
+#
+# Порт наружу не публикуется вовсе (ни на хост, ни тем более наружу) —
+# единственный путь к Redis — эта новая внутренняя Docker-сеть.
+#
+# AOF / volume (явно уточнено по чеклисту): решение ADR-0012 (round 2) —
+# persistence ОТКЛЮЧЕНА (`--save ""`, без AOF, БЕЗ volume для /data).
+# Обоснование и trade-off (потеря nonce-состояния при рестарте Redis
+# открывает ≤610с окно — см. n8n/workflows/gate_reference.py::MAX_NONCE_TTL_SECONDS)
+# расписаны в ADR-0012 «Последствия» и «Что можно сделать иначе» (AOF
+# everysec сокращает, не убирает, это окно, ценой дискового I/O на каждый
+# webhook). Держится как есть, пока не запрошено явно обратное.
+#
+# Перед первым запуском (ничего из этого не выполнено):
+#   1. скопировать n8n/redis-nonce-store.env.example → n8n/redis-nonce-store.env
+#      (ВНЕ этого репозитория на сервере n8n) и заполнить REDIS_NONCE_PASSWORD
+#      (openssl rand -hex 32) — секрет ТОЛЬКО для этого контейнера, не
+#      PARSER_N8N_HMAC_SECRET;
+#   2. проверить, что имя сети `n8n_nonce_net` не конфликтует с уже
+#      существующей сетью на сервере (`docker network ls`);
+#   3. запустить:  docker compose -f n8n/redis-nonce-store.compose.yml
+#                    --env-file n8n/redis-nonce-store.env up -d
+#   4. АКТИВАЦИЯ (отдельная команда, отдельное подтверждение):
+#                    docker network connect n8n_nonce_net n8n
+#      Без этого шага Redis поднят, но n8n до него не достучится —
+#      безопасное промежуточное состояние для проверки healthcheck/INCR
+#      напрямую (docker exec ... redis-cli) ДО того, как n8n вообще узнает
+#      об этой сети.
+#
+# Проверка конфигурации без запуска:
+#   docker compose -f n8n/redis-nonce-store.compose.yml config
+#
+# ROLLBACK (полностью обратимо, без остановки n8n):
+#   docker network disconnect n8n_nonce_net n8n   # тоже живая операция
+#   docker compose -f n8n/redis-nonce-store.compose.yml down
+#   docker network rm n8n_nonce_net
+# n8n продолжает работать на своей исходной default bridge сети без единого
+# перерыва на всех этапах — и установки, и отката.
+
+services:
+  redis-nonce-store:
+    # Digest зафиксирован (аудит 2026-07-21, Stage 0.6) БЕЗ docker pull/start —
+    # через Docker Registry HTTP API v2 напрямую (анонимный pull-токен +
+    # GET манифеста), ровно то, что требование задачи запрещало делать через
+    # `docker pull` в этой сессии:
+    #   TOKEN=$(curl -s \
+    #     "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/redis:pull" \
+    #     | python3 -c "import json,sys;print(json.load(sys.stdin)['token'])")
+    #   curl -s -H "Authorization: Bearer $TOKEN" \
+    #     -H "Accept: application/vnd.oci.image.index.v1+json" \
+    #     -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
+    #     -D - "https://registry-1.docker.io/v2/library/redis/manifests/7.4-alpine"
+    #   → заголовок ответа Docker-Content-Digest: sha256:6ab0b6e738177933...
+    # Это digest манифест-листа (multi-arch index) для тега `7.4-alpine` —
+    # ровно то же значение, что записал бы `docker inspect --format=
+    # '{{index .RepoDigests 0}}' redis:7.4-alpine` после реального pull (тот
+    # же приём, уже подтверждённый для n8n, n8n/workflows/DESIGN.md). Docker
+    # сам выбирает нужный платформенный манифест внутри индекса при pull —
+    # не привязан к архитектуре машины, на которой резолвился digest.
+    #
+    # linux/amd64 внутри этого индекса подтверждён отдельно (submanifest
+    # sha256:b1addbe72465a718643cff9e60a58e6df1841e29d6d7d60c9a85d8d72f08d1a7,
+    # platform linux/amd64) — совпадает с архитектурой production-сервера
+    # (Stage 0b деплой-аудита, 2026-07-21: x86_64/amd64).
+    #
+    # Не путать с digest'ом n8n (n8n/workflows/DESIGN.md, Compatibility
+    # checklist) — другой образ, свой digest.
+    image: redis:7.4-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99
+    container_name: n8n_nonce_redis
+    restart: unless-stopped
+
+    environment:
+      # Доступен ВНУТРИ контейнера для healthcheck (REDISCLI_AUTH) и для
+      # команды запуска — оба читают его из окружения контейнера, а не из
+      # аргументов процесса напрямую (см. `command` ниже).
+      REDIS_NONCE_PASSWORD: ${REDIS_NONCE_PASSWORD:?REDIS_NONCE_PASSWORD is required, see n8n/redis-nonce-store.env.example}
+
+    # `$$` — экранирование для docker-compose: подстановка REDIS_NONCE_PASSWORD
+    # откладывается до запуска shell ВНУТРИ контейнера, а не разворачивается
+    # docker-compose на хосте. Так пароль не попадает в `docker compose config`
+    # и не появляется в этом файле в явном виде. Он ВСЁ РАВНО будет виден в
+    # argv запущенного процесса (`ps`/`docker top`/`/proc` внутри контейнера)
+    # тому, у кого уже есть `docker exec`/доступ к хосту — это ограничение
+    # `--requirepass` как CLI-флага в любом compose-сетапе, не обходится без
+    # отдельного secrets-провижининга (Docker `secrets:`/Vault), который здесь
+    # не разворачивается (не запрошено, лишняя инфраструктура ради приватной
+    # internal-only сети без соседей).
+    command: >
+      sh -c '
+      exec redis-server
+      --requirepass "$$REDIS_NONCE_PASSWORD"
+      --maxmemory 64mb
+      --maxmemory-policy noeviction
+      --save ""
+      --appendonly no
+      '
+    # maxmemory-policy=noeviction (requirement 2): нонсы не должны вытесняться
+    # под давлением памяти — вытеснение живого nonce тихо открывает окно
+    # replay для этого конкретного значения. При заполнении maxmemory Redis
+    # начнёт отклонять записи ошибкой OOM вместо вытеснения — gate обязан
+    # трактовать это как отказ (401), не как "разрешить" (n8n/workflows/
+    # DESIGN.md, тот же fail-closed принцип, что и весь HMAC-гейт).
+    # --save ""/--appendonly no: persistence отключена (см. заголовок файла).
+
+    healthcheck:
+      # REDISCLI_AUTH читается redis-cli из окружения, не из аргумента: не
+      # попадает в argv команды healthcheck (в отличие от `redis-cli -a ...`).
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_NONCE_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+    # --- Hardening, тот же профиль, что docker-compose.yml parser'а ---
+    user: "999:999"   # redis:7.4-alpine — встроенный non-root uid/gid `redis`
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    # read_only:true → нужен writable /tmp. Persistence отключена (--save ""),
+    # поэтому Redis ничего не пишет на диск ни в /tmp, ни в /data.
+    # /data ЗАЯВЛЕН здесь как tmpfs (не отсутствует) — ADR-0012, «Последствия»
+    # п.2: upstream-образ redis:7.4-alpine декларирует VOLUME ["/data"] в
+    # своём Dockerfile; без явного монтирования Docker создал бы анонимный
+    # volume на диске при создании контейнера, независимо от persistence-
+    # настроек самого Redis. Явный tmpfs забирает точку монтирования первым.
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+      - /data:rw,noexec,nosuid,size=64m
+
+    # ПОРТЫ НЕ ПУБЛИКУЮТСЯ вообще — ни на хост, ни тем более наружу.
+    # Единственный путь к Redis — n8n_nonce_net (новая сеть, см. ниже).
+    networks:
+      - n8n_nonce_net
+
+    # Профиль нагрузки: тысячи эфемерных ключей ≤610с TTL, не десятки МБ.
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: "0.25"
+        reservations:
+          memory: 32M
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  # НОВАЯ сеть, управляется этим compose-файлом (не external — на сервере
+  # нет заранее существующей пользовательской сети n8n, только default
+  # bridge). n8n подключается к ней ОТДЕЛЬНОЙ командой `docker network
+  # connect`, см. «Активация» в заголовке файла — не автоматически при
+  # `up -d`, т.к. n8n не является сервисом этого compose-файла.
+  n8n_nonce_net:
+    # ИСПРАВЛЕНО (аудит 2026-07-21, requirement 6): без явного `name:` Docker
+    # Compose называет сеть `<project>_n8n_nonce_net`, где `<project>` — по
+    # умолчанию имя ДИРЕКТОРИИ, содержащей этот compose-файл (`n8n`, если
+    # запускать `-f n8n/redis-nonce-store.compose.yml` из корня репозитория),
+    # НЕ буквально `n8n_nonce_net`. Весь остальной текст этого файла и
+    # `n8n/workflows/DESIGN.md` («Команды для владельца» Б3 и её rollback)
+    # уже везде используют буквальное имя `n8n_nonce_net` в `docker network
+    # connect`/`disconnect` — без этого поля те команды апеллировали бы к
+    # сети, которая физически не существует под этим именем. Тот же приём,
+    # что уже используется для volumes в `docker-compose.yml` parser'а
+    # (`name: candidate_parser_session`/`candidate_parser_data`) — явное имя,
+    # не зависящее от рабочей директории/`COMPOSE_PROJECT_NAME` вызывающего.
+    name: n8n_nonce_net
+    driver: bridge
+    # internal:true — доп. защита в глубину: контейнеры этой сети не имеют
+    # маршрута наружу вообще (ни NAT, ни интернет). Redis не имеет законной
+    # причины обращаться наружу; `docker pull redis:7.4-alpine` идёт через
+    # демон Docker на хосте, а не через эту сеть контейнера — internal:true
+    # не мешает вытягиванию образа. Существующая связность n8n с интернетом
+    # (DeepSeek/Telegram) идёт через ЕГО ДРУГУЮ, исходную сеть и не
+    # затрагивается — n8n получает второй интерфейс только для достижимости
+    # Redis, не теряет и не меняет первый.
+    internal: true

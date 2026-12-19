@@ -1,0 +1,67 @@
+{
+  "$defs": {
+    "LanguageCode": {
+      "description": "Технический код языка. Значение — то, что пишут в YAML.",
+      "enum": [
+        "uk",
+        "ru",
+        "en"
+      ],
+      "title": "LanguageCode",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Один источник из белого списка (`config/sources.yaml`).",
+  "properties": {
+    "category": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Category"
+    },
+    "enabled": {
+      "default": true,
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "id": {
+      "pattern": "^[a-z0-9_]+$",
+      "title": "Id",
+      "type": "string"
+    },
+    "languages": {
+      "items": {
+        "$ref": "#/$defs/LanguageCode"
+      },
+      "minItems": 1,
+      "title": "Languages",
+      "type": "array"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "telegram_chat_id": {
+      "title": "Telegram Chat Id",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "id",
+    "name",
+    "telegram_chat_id",
+    "languages"
+  ],
+  "title": "SourceConfig",
+  "type": "object"
+}

@@ -1,0 +1,96 @@
+[project]
+name = "candidate-parser"
+version = "0.1.0"
+description = "Telegram candidate parser — находит соискателей в чатах и сопоставляет с вакансиями"
+requires-python = ">=3.12,<3.13"
+readme = "README.md"
+
+# Allowlist зависимостей зафиксирован в AGENTS.md §4.
+# Добавление новой зависимости требует ответа на вопрос из правила минимализма,
+# и, если ответ не очевиден, — ADR.
+#
+# Верхние границы обязательны: BUILD_SPEC §5.2 запрещает неограниченные ">=".
+dependencies = [
+    "telethon>=1.44,<2.0",   # MTProto user account; см. ADR-0002 (dev на Codeberg)
+    "pydantic>=2.13,<3.0",   # канонический контракт + валидация ответа модели
+    "httpx>=0.28,<0.29",     # async HTTP к n8n; retry свой, tenacity запрещён
+    "PyYAML>=6.0,<7.0",      # sources/vacancies/filters
+    "aiosqlite>=0.22,<0.23", # один async writer, не блокирует loop Telethon
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.1,<10.0",
+    "pytest-asyncio>=1.4,<2.0",
+    "ruff>=0.15,<0.16",
+    "mypy>=2.3,<3.0",
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "UP",       # pyupgrade
+    "B",        # bugbear
+    "ASYNC",    # async-специфичные ошибки
+    "S",        # bandit — безопасность
+    "T20",      # запрет print() — логи через logging
+    "RUF",
+]
+ignore = [
+    "S101",  # assert разрешён в тестах
+    # Кодовая база намеренно двуязычная: комментарии и docstring на русском.
+    # RUF001/002/003 ловят кириллические гомоглифы (защита от подмены в
+    # идентификаторах) и для русского текста дают только шум.
+    "RUF001",
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "T20"]
+# Скрипты генерации — это CLI: print для отчёта о результате уместен.
+"scripts/*" = ["T20"]
+# Docker HEALTHCHECK CMD: короткоживущий CLI, stdout — контракт с `docker
+# inspect`/логами healthcheck, не сервис с логированием (`main.py`).
+"src/candidate_parser/health.py" = ["T20"]
+# Интерактивный CLI авторизации: stdout — контракт с оператором (подсказки
+# ввода, результат get_me), не сервис с логированием. Тот же случай, что health.
+"src/candidate_parser/create_session.py" = ["T20"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = "telethon.*"
+ignore_missing_imports = true
+
+# PyYAML не поставляет типы (стабы — отдельный пакет types-PyYAML). Вместо новой
+# dev-зависимости игнорируем отсутствие стабов; safe_load оборачиваем сами.
+[[tool.mypy.overrides]]
+module = "yaml"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-q --strict-markers"
+markers = [
+    "regression: не должны краснеть никогда (PROJECT_LOGIC §8.1, префильтр)",
+]

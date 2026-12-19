@@ -1,0 +1,306 @@
+{
+  "$defs": {
+    "AuthorMetadata": {
+      "additionalProperties": false,
+      "description": "Публичная информация об авторе сообщения.\n\nТолько то, что Telegram отдаёт публично и что нужно рекрутингу и дедупликации\n(`BUILD_SPEC §8.5`, `§10.3`): user id, username, отображаемое имя. Все поля\nнеобязательны — бывают анонимные авторы и посты от имени канала.\n\nЧувствительные поля (телефон, email) сюда НЕ входят: их не берут из профиля,\nа только из текста сообщения на этапе анализа, и хранятся они отдельно как\nконтакты кандидата (требование 5).",
+      "properties": {
+        "display_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Name"
+        },
+        "telegram_user_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Telegram User Id"
+        },
+        "username": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Username"
+        }
+      },
+      "title": "AuthorMetadata",
+      "type": "object"
+    },
+    "DisqualifierItem": {
+      "additionalProperties": false,
+      "description": "Один пункт `disqualifiers` вакансии со стабильным ID (Phase 6.1).\n\n`VacancyConfig.disqualifiers` — список строк, которые пишет рекрутер в\nYAML (порядок — авторский, не алфавитный). `id` присваивается КОДОМ по\nпорядковому номеру в этом списке (`dq_1`, `dq_2`, …) — не моделью и не\nхэшем текста: порядковый номер стабилен, пока конфиг вакансии не\nменяется, а хэш текста менялся бы при любой правке формулировки без\nизменения сути условия (`from_config`, ниже). Модель ссылается на `id` в\n`TriggeredDisqualifier`, а не пересказывает текст — иначе сопоставление\nсработавшего условия с конкретным пунктом вакансии было бы нечётким и\nневоспроизводимым (тот же принцип, что enum-вердикты вместо чисел,\nADR-0006).",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "title": "DisqualifierItem",
+      "type": "object"
+    },
+    "PrefilterDecision": {
+      "description": "Итог локального префильтра (`BUILD_SPEC §9.1`).\n\n`reject` — очевидный мусор, до модели не доходит.\n`analyze` — сомнительно, но отдаём модели.\n`strong_analyze` — явный сигнал поиска работы.",
+      "enum": [
+        "reject",
+        "analyze",
+        "strong_analyze"
+      ],
+      "title": "PrefilterDecision",
+      "type": "string"
+    },
+    "PrefilterResult": {
+      "additionalProperties": false,
+      "description": "Итог локального префильтра, прикладываемый к запросу.\n\nТолько контракт данных. Логика префильтра — Phase 4, здесь её нет.",
+      "properties": {
+        "decision": {
+          "$ref": "#/$defs/PrefilterDecision"
+        },
+        "signals": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Signals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "decision"
+      ],
+      "title": "PrefilterResult",
+      "type": "object"
+    },
+    "RequestSource": {
+      "additionalProperties": false,
+      "description": "Идентификация источника для отчёта и промпта: id и человекочитаемое имя.",
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "RequestSource",
+      "type": "object"
+    },
+    "SourceMessage": {
+      "additionalProperties": false,
+      "description": "Одно нормализованное сообщение из allowlisted источника.\n\nФорма, которую отдаёт Telegram-адаптер (`BUILD_SPEC §5.5`) и которая уходит в\nn8n (`§10.3`). Ключ идемпотентности — `(chat_id, message_id)`.\n\n`text` хранится БЕЗ нормализации: Unicode, украинский/русский/английский и\nсмешанный текст сохраняются как есть, включая пробелы и эмодзи. Любая чистка\nдля префильтра происходит отдельно и исходный текст не портит (требование 6,\n`PROJECT_LOGIC §8 шаг 3`). Пустой текст допустим — бывают сообщения из одного\nвложения.",
+      "properties": {
+        "author": {
+          "$ref": "#/$defs/AuthorMetadata"
+        },
+        "chat_id": {
+          "title": "Chat Id",
+          "type": "integer"
+        },
+        "has_attachment": {
+          "default": false,
+          "title": "Has Attachment",
+          "type": "boolean"
+        },
+        "message_id": {
+          "exclusiveMinimum": 0,
+          "title": "Message Id",
+          "type": "integer"
+        },
+        "published_at": {
+          "format": "date-time",
+          "title": "Published At",
+          "type": "string"
+        },
+        "source_id": {
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Source Id",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        }
+      },
+      "required": [
+        "source_id",
+        "chat_id",
+        "message_id",
+        "text",
+        "published_at",
+        "author"
+      ],
+      "title": "SourceMessage",
+      "type": "object"
+    },
+    "VacancyPromptView": {
+      "additionalProperties": false,
+      "description": "Вакансия так, как её видит DeepSeek — без служебных полей `VacancyConfig`.\n\n`notification_threshold`, `min_coverage`, `report_cooldown_days` решают,\nотправлять ли отчёт и когда (Phase 6-7, `matching/`) — код, не модель\n(ADR-0006). Передавать их в промпт незачем для извлечения/сопоставления и\nнебезопасно: подсказка о собственном пороге прохождения — ровно то, что\nмогла бы попытаться нащупать message-инъекция (`SECURITY.md §3.2`).\n`active` тоже не входит: на этот уровень должны попадать уже только\nотфильтрованные активные вакансии (см. `build_vacancy_prompt_views`), а не\nпризнак, по которому шёл отбор.",
+      "properties": {
+        "accepted_locations": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Accepted Locations",
+          "type": "array"
+        },
+        "accepted_work_modes": {
+          "items": {
+            "$ref": "#/$defs/WorkMode"
+          },
+          "title": "Accepted Work Modes",
+          "type": "array"
+        },
+        "disqualifiers": {
+          "items": {
+            "$ref": "#/$defs/DisqualifierItem"
+          },
+          "title": "Disqualifiers",
+          "type": "array"
+        },
+        "id": {
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Id",
+          "type": "string"
+        },
+        "minimum_experience_years": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Minimum Experience Years",
+          "type": "integer"
+        },
+        "must_have": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Must Have",
+          "type": "array"
+        },
+        "nice_to_have": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Nice To Have",
+          "type": "array"
+        },
+        "role_aliases": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Role Aliases",
+          "type": "array"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "title": "VacancyPromptView",
+      "type": "object"
+    },
+    "WorkMode": {
+      "description": "Формат работы вакансии/кандидата.",
+      "enum": [
+        "remote",
+        "hybrid",
+        "office"
+      ],
+      "title": "WorkMode",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Полезная нагрузка запроса анализа.\n\nНесёт исходное сообщение (с публичными данными автора), решение префильтра и\nактивные вакансии. `schema_version`/`request_id` — конверт запроса.\n\n`vacancies` — `VacancyPromptView`, не `VacancyConfig`: внутренние пороги и\ncooldown вакансии в запрос к модели не попадают (требование 2 Phase 5).",
+  "properties": {
+    "message": {
+      "$ref": "#/$defs/SourceMessage"
+    },
+    "prefilter": {
+      "$ref": "#/$defs/PrefilterResult"
+    },
+    "request_id": {
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "schema_version": {
+      "default": "1.2",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/RequestSource"
+    },
+    "vacancies": {
+      "items": {
+        "$ref": "#/$defs/VacancyPromptView"
+      },
+      "title": "Vacancies",
+      "type": "array"
+    }
+  },
+  "required": [
+    "request_id",
+    "source",
+    "message",
+    "prefilter"
+  ],
+  "title": "AnalysisRequest",
+  "type": "object"
+}

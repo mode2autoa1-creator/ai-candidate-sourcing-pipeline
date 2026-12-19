@@ -1,0 +1,49 @@
+# Пример вакансии. Один файл — одна вакансия.
+# Скопировать в config/vacancies/<id>.yaml и заполнить реальными данными.
+# Полное описание полей: docs/VACANCY_FORMAT.md
+#
+# Здесь только безопасные placeholder-значения: реальных данных быть не должно.
+
+id: bdm_edtech_portugal          # уникальный, [a-z0-9_], обычно совпадает с именем файла
+title: Business Development Manager
+active: true
+
+# Альтернативные названия роли. Модель дополнительно распознаёт близкие функции
+# и возвращает role_verdict=related (ADR-0006).
+role_aliases:
+  - BD Manager
+  - Sales Manager
+  - Partnership Manager
+  - Account Executive
+
+# Обязательные критерии. Ось must_have — второй по весу сигнал скоринга.
+must_have:
+  - B2B sales
+  - negotiation
+  - English
+
+# Желательные критерии: индустрия, стек, специализация.
+nice_to_have:
+  - EdTech
+  - affiliate marketing
+  - FinTech
+
+# Жёсткие исключения: блокируют отчёт независимо от score (hard gate).
+disqualifiers:
+  - internship only
+  - no commercial experience
+
+minimum_experience_years: 3     # 0 = опыт не важен
+
+accepted_locations:
+  - Portugal
+  - Remote
+accepted_work_modes:            # только: remote | hybrid | office
+  - remote
+  - hybrid
+  - office
+
+# --- Пороги решения об отчёте (PROJECT_LOGIC §8 шаг 11) ---
+notification_threshold: 70      # relevance: подходит ли по известным данным (0..100)
+min_coverage: 40                # coverage: достаточно ли вообще известно (0..100)
+report_cooldown_days: 30        # не слать повтор по паре кандидат+вакансия N дней

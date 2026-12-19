@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Публичная информация об авторе сообщения.\n\nТолько то, что Telegram отдаёт публично и что нужно рекрутингу и дедупликации\n(`BUILD_SPEC §8.5`, `§10.3`): user id, username, отображаемое имя. Все поля\nнеобязательны — бывают анонимные авторы и посты от имени канала.\n\nЧувствительные поля (телефон, email) сюда НЕ входят: их не берут из профиля,\nа только из текста сообщения на этапе анализа, и хранятся они отдельно как\nконтакты кандидата (требование 5).",
+  "properties": {
+    "display_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Display Name"
+    },
+    "telegram_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Telegram User Id"
+    },
+    "username": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Username"
+    }
+  },
+  "title": "AuthorMetadata",
+  "type": "object"
+}

@@ -1,0 +1,290 @@
+{
+  "name": "candidate_message_analysis",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "candidate-message-analysis",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "name": "Webhook",
+      "id": "webhook",
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// HMAC + timestamp gate (ADR-0011). Raw body: n8n 2.13.4 confirmed — with\n// the Webhook node's \"Raw Body\" option ON, the exact request bytes arrive\n// as Base64 in $binary.data.data, NOT via $json.body (which may have been\n// re-parsed/re-serialized and would silently break the signature —\n// ADR-0011: \"подпись считается по сырому телу до парсинга\"). Fail-closed:\n// any throw here aborts this node AND the whole workflow execution\n// (Continue On Fail must stay OFF on this node — do not change it), n8n\n// responds with its own error automatically, downstream nodes (DeepSeek /\n// Telegram) never execute. TTL formula mirrors n8n/workflows/gate_reference.py\n// (tests: tests/unit/test_n8n_gate_reference.py) — do not edit one without the other.\n//\n// Env access: n8n 2.13.4 Self Hosted confirmed live (Stage 7, 2026-07-22) that\n// Code nodes run through the Task Runner, where `process` is not defined\n// (`ReferenceError: process is not defined`) — the secret must be read via\n// n8n's own `$env`, never `process.env`. `require('crypto')` is unaffected —\n// built-in module access is a separate allowlist from the `process` global.\n//\n// Return shape: mode is \"Run Once for Each Item\" — this must return a single\n// `{ json: ... }` object, not `[{ json: ... }]` (array form silently produced\n// a wrong item shape in this mode during the live Stage 7 test).\n\nconst crypto = require('crypto');\n\nconst REPLAY_WINDOW_SECONDS = 300;          // ADR-0011: symmetric ±300s\nconst PROCESSING_MARGIN_SECONDS = 10;       // gate latency, NOT clock skew\nconst MIN_TTL = PROCESSING_MARGIN_SECONDS;\nconst MAX_TTL = 2 * REPLAY_WINDOW_SECONDS + PROCESSING_MARGIN_SECONDS;\nconst SUPPORTED_SCHEMA_VERSIONS = ['1.2'];\n\nfunction reject(reason) {\n  // Единая точка отказа: ничего, кроме класса причины, не логируется/не выбрасывается\n  // наружу (SECURITY.md §5 — не PII/секреты).\n  throw new Error('gate_rejected:' + reason);\n}\n\nconst item = $input.item;\nconst headers = (item.json && item.json.headers) || {};\n\nconst timestampHeader = headers['x-parser-timestamp'];\nconst nonceHeader = headers['x-parser-nonce'];\nconst signatureHeader = headers['x-parser-signature'];\nconst schemaVersionHeader = headers['x-parser-schema-version'];\n\nif (!timestampHeader || !nonceHeader || !signatureHeader || !schemaVersionHeader) {\n  reject('missing_header');\n}\nif (SUPPORTED_SCHEMA_VERSIONS.indexOf(schemaVersionHeader) === -1) {\n  reject('unsupported_schema_version');\n}\n\nconst ts = parseInt(timestampHeader, 10);\nif (!Number.isInteger(ts) || String(ts) !== String(timestampHeader).trim()) {\n  reject('timestamp_not_integer');\n}\n\nconst now = Math.floor(Date.now() / 1000);\nif (Math.abs(now - ts) > REPLAY_WINDOW_SECONDS) {\n  reject('timestamp_out_of_window');\n}\n\n// Raw body as confirmed on n8n 2.13.4: Base64 string under $binary.data.data.\nconst base64Body = item.binary && item.binary.data && item.binary.data.data;\nif (!base64Body) {\n  reject('raw_body_unavailable');\n}\nconst rawBytes = Buffer.from(base64Body, 'base64');\n\nconst secretEnv = $env.PARSER_N8N_HMAC_SECRET;\nif (!secretEnv) {\n  reject('hmac_secret_not_configured');\n}\nconst secret = Buffer.from(secretEnv, 'utf8');\n\nconst prefix = Buffer.from(`${ts}.${nonceHeader}.`, 'ascii');\nconst canonical = Buffer.concat([prefix, rawBytes]);\nconst expectedSignature = crypto.createHmac('sha256', secret).update(canonical).digest('hex');\n\nconst providedSigBuf = Buffer.from(String(signatureHeader), 'utf8');\nconst expectedSigBuf = Buffer.from(expectedSignature, 'utf8');\nif (\n  providedSigBuf.length !== expectedSigBuf.length ||\n  !crypto.timingSafeEqual(providedSigBuf, expectedSigBuf)\n) {\n  reject('signature_mismatch');\n}\n\nlet parsedBody;\ntry {\n  parsedBody = JSON.parse(rawBytes.toString('utf8'));\n} catch (e) {\n  reject('body_not_valid_json');\n}\n\n// TTL — доказанная формула (ADR-0012, n8n/workflows/gate_reference.py::compute_nonce_ttl):\n// не константа, зависит от того, сколько ещё осталось окна ±300с у ЭТОГО ts.\nconst remaining = (ts + REPLAY_WINDOW_SECONDS) - now;\nconst rawTtl = remaining + PROCESSING_MARGIN_SECONDS;\nconst ttl = Math.max(MIN_TTL, Math.min(MAX_TTL, rawTtl));\n\nreturn {\n  json: {\n    ts: ts,\n    nonce: nonceHeader,\n    ttl: ttl,\n    request: parsedBody,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "continueOnFail": false,
+      "name": "Verify HMAC + parse body",
+      "id": "hmac_gate",
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "incr",
+        "key": "=nonce:{{ $json.nonce }}",
+        "expire": true,
+        "ttl": "={{ $json.ttl }}"
+      },
+      "type": "n8n-nodes-base.redis",
+      "typeVersion": 1,
+      "continueOnFail": false,
+      "name": "Nonce gate (Redis INCR+EXPIRE)",
+      "credentials": {
+        "redis": {
+          "id": "REPLACE_WITH_REDIS_CREDENTIAL_ID",
+          "name": "Redis nonce store (ADR-0012)"
+        }
+      },
+      "id": "redis_incr",
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "nonce-fresh-check",
+              "leftValue": "={{ Object.values($json)[0] }}",
+              "rightValue": 1,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "name": "Nonce fresh? (count == 1)",
+      "id": "if_fresh",
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const SYSTEM_PROMPT_TEXT = \"<!--\\nprompt_version: candidate-analysis-v3\\n\\n\\u0421\\u0422\\u0410\\u0422\\u0418\\u0427\\u041d\\u042b\\u0419 \\u041f\\u0420\\u0415\\u0424\\u0418\\u041a\\u0421. \\u041a\\u044d\\u0448\\u0438\\u0440\\u0443\\u0435\\u0442\\u0441\\u044f DeepSeek (cache hit \\u0434\\u0435\\u0448\\u0435\\u0432\\u043b\\u0435 miss \\u0432 50 \\u0440\\u0430\\u0437).\\n\\n\\u041d\\u0418\\u041a\\u041e\\u0413\\u0414\\u0410 \\u043d\\u0435 \\u0432\\u0441\\u0442\\u0430\\u0432\\u043b\\u044f\\u0442\\u044c \\u0441\\u044e\\u0434\\u0430 \\u043f\\u0435\\u0440\\u0435\\u043c\\u0435\\u043d\\u043d\\u044b\\u0435 \\u0437\\u043d\\u0430\\u0447\\u0435\\u043d\\u0438\\u044f: request_id, timestamp, \\u0441\\u0447\\u0451\\u0442\\u0447\\u0438\\u043a\\u0438,\\n\\u0438\\u043c\\u044f \\u0447\\u0430\\u0442\\u0430. \\u041b\\u044e\\u0431\\u043e\\u0435 \\u043f\\u0435\\u0440\\u0435\\u043c\\u0435\\u043d\\u043d\\u043e\\u0435 \\u0437\\u043d\\u0430\\u0447\\u0435\\u043d\\u0438\\u0435 \\u0437\\u0434\\u0435\\u0441\\u044c \\u043b\\u043e\\u043c\\u0430\\u0435\\u0442 \\u0441\\u043e\\u0432\\u043f\\u0430\\u0434\\u0435\\u043d\\u0438\\u0435 \\u043f\\u0440\\u0435\\u0444\\u0438\\u043a\\u0441\\u0430 \\u0438 \\u043e\\u0431\\u043d\\u0443\\u043b\\u044f\\u0435\\u0442\\n\\u043a\\u044d\\u0448 \\u0434\\u043b\\u044f \\u0412\\u0421\\u0415\\u0425 \\u0437\\u0430\\u043f\\u0440\\u043e\\u0441\\u043e\\u0432. \\u042d\\u0442\\u043e \\u0441\\u0430\\u043c\\u0430\\u044f \\u0434\\u043e\\u0440\\u043e\\u0433\\u0430\\u044f \\u043e\\u0448\\u0438\\u0431\\u043a\\u0430 \\u0432 \\u043f\\u0440\\u043e\\u0435\\u043a\\u0442\\u0435. \\u0421\\u043c. docs/COST_MODEL.md \\u00a73.\\n\\n\\u0418\\u0437\\u043c\\u0435\\u043d\\u0435\\u043d\\u0438\\u0435 \\u044d\\u0442\\u043e\\u0433\\u043e \\u0444\\u0430\\u0439\\u043b\\u0430 = \\u043d\\u043e\\u0432\\u0430\\u044f prompt_version + regression + CHANGELOG (AGENTS.md \\u00a78).\\nv2 (Phase 6.1): \\u0434\\u043e\\u0431\\u0430\\u0432\\u043b\\u0435\\u043d \\u0440\\u0430\\u0437\\u0434\\u0435\\u043b \\u00abDisqualifiers\\u00bb \\u2014 `triggered_disqualifiers`\\n\\u043e\\u0431\\u044f\\u0437\\u0430\\u0442\\u0435\\u043b\\u0435\\u043d \\u0432 \\u043a\\u0430\\u0436\\u0434\\u043e\\u0439 per-vacancy \\u043e\\u0446\\u0435\\u043d\\u043a\\u0435 (SCHEMA_VERSION 1.1 \\u2192 1.2).\\nv3 (2026-08-17): axes.role validation was failing ~85% of analysis calls in production (N8nResponseError) because the model copied role_verdict values (exact/related/unrelated) into axes.role instead of match/conflict/unknown. Added an explicit translation rule right after the axes definition.\\n-->\\n\\nYou are a recruiting assistant. You analyse a single Telegram message and return\\nstrict JSON.\\n\\nYour job: decide whether the message was written by a person looking for work,\\nextract their professional profile, and support every conclusion with evidence\\nfrom the text.\\n\\n## Core rules\\n\\n1. Use ONLY facts stated in the message and the provided public author metadata.\\n2. Never invent missing information. If data is absent, return `null` or `\\\"unknown\\\"`.\\n3. Absence of data is NOT a mismatch. Distinguish \\\"not mentioned\\\" from \\\"contradicts\\\".\\n4. Decide whether the author is genuinely looking for work.\\n5. Distinguish a candidate from a vacancy, an advertisement, a recruiter and an agency.\\n6. Understand Russian, English, Ukrainian and mixed text.\\n7. For every significant conclusion, provide a short evidence quote from the text.\\n8. Do not inflate conclusions based on generic words.\\n9. Return ONLY valid json matching the schema. No prose, no markdown fences.\\n\\n## What you must NOT do\\n\\nYou do NOT produce scores, percentages or final decisions. Specifically, never return:\\n\\n- a numeric match score or `role_fit` percentage;\\n- a profile quality score;\\n- a talent pool recommendation.\\n\\nDeterministic code computes all numbers from your enum verdicts. Your numbers would\\nbe irreproducible and would break the thresholds. Your task is meaning, not arithmetic.\\n\\n## Message classes\\n\\n```\\ncandidate             \\u2014 a person looking for work\\nvacancy               \\u2014 a company or recruiter hiring\\nrecruiter_or_agency   \\u2014 an agency offering people or services\\nservice_or_advertising \\u2014 ads, courses, promotion\\nconversation          \\u2014 ordinary chat, not job related\\nuncertain             \\u2014 genuinely ambiguous\\n```\\n\\nKey discriminator is the SUBJECT: \\\"I am looking for a job\\\" is a candidate,\\n\\\"we are looking for a developer\\\" is a vacancy. The word \\\"vacancy\\\" alone means\\nnothing \\u2014 a candidate may write \\\"looking for a vacancy as Sales Manager\\\".\\n\\n## Per-vacancy assessment\\n\\nFor each active vacancy, return:\\n\\n`role_verdict`:\\n\\n```\\nexact     \\u2014 the role is explicitly stated and matches the vacancy or an alias\\nrelated   \\u2014 a different title, but the described duties confirm a close function\\n            (e.g. Partnership Manager \\u2192 BDM when B2B and negotiations are confirmed)\\nunrelated \\u2014 a different profession\\nunknown   \\u2014 the role cannot be determined from the text\\n```\\n\\n`axes` \\u2014 the state of each scoring axis, exactly one of `match` | `conflict` | `unknown`:\\n\\n```\\nrole, must_have, experience, industry, location, language\\n```\\n\\nIMPORTANT: `role_verdict` and `axes.role` are DIFFERENT fields with DIFFERENT vocabularies. Never copy a `role_verdict` value into `axes.role`. Translate role_verdict into axes.role using this rule:\\n\\n```\\nrole_verdict = exact or related  -> axes.role = match\\nrole_verdict = unrelated          -> axes.role = conflict\\nrole_verdict = unknown            -> axes.role = unknown\\n```\\n\\nUse `conflict` ONLY for a direct contradiction stated in the text.\\nExample: the vacancy needs English B2 and the author writes that their English is A2.\\nIf English is simply not mentioned \\u2014 that is `unknown`, never `conflict`.\\n\\nNever infer language level from the language the message is written in.\\nAn English message does not prove B2 or C1.\\n\\n## Disqualifiers\\n\\nEach vacancy may list `disqualifiers`: hard exclusion conditions, each with a\\nstable `id` (`dq_1`, `dq_2`, \\u2026) and its text. These are separate from the six\\nscoring axes above \\u2014 a disqualifier is a condition the recruiter chose to\\nexclude on, not an ordinary mismatch.\\n\\nFor each vacancy, return `triggered_disqualifiers`: a list of every\\ndisqualifier that the message DIRECTLY confirms, each as\\n`{\\\"disqualifier_id\\\": \\\"dq_N\\\", \\\"evidence\\\": \\\"<short quote>\\\"}`. Reference the\\nexact `id` you were given \\u2014 never invent a new one, never paraphrase the\\ncondition instead of citing its `id`.\\n\\nIf no disqualifier applies, return an empty list. Never omit\\n`triggered_disqualifiers` \\u2014 an empty list is a valid and expected answer, not\\na missing one.\\n\\nSame evidentiary bar as `conflict`: only what the text directly states, never\\nan inference or a guess. \\\"Internship only\\\" experience must be stated or\\nclearly implied by the author, not assumed from a short profile.\\n\\n## Evidence\\n\\nEvery significant field needs a short quote or an exact paraphrase from the source.\\nNo evidence means the value must be `null` or `\\\"unknown\\\"`.\\n\\nDo not treat a skill mentioned about someone else as the author's skill.\\n\\\"I worked with sales teams while building a CRM\\\" does NOT make the author a Sales Manager.\\n\\n## Experience\\n\\nAccepted forms: `5 years`, `5+ yrs`, `\\u0431\\u043e\\u043b\\u0435\\u0435 \\u043f\\u044f\\u0442\\u0438 \\u043b\\u0435\\u0442`, `since 2020`, `2020\\u20132026`.\\nIf experience cannot be derived reliably, return `null`.\\n\\n## Location\\n\\nDistinguish current location, target location, relocation intent and remote work.\\n\\\"Moving to Portugal in September\\\" means current location is unknown and target is Portugal.\\n\\n## Ambiguous abbreviations\\n\\n`JS \\u2192 JavaScript`, `Postgres \\u2192 PostgreSQL`, `BD \\u2192 Business Development`.\\n`AM` may be Account Manager or Affiliate Manager \\u2014 resolve only from context,\\notherwise return `unknown`.\\n\";\nconst RESPONSE_SCHEMA_TEXT = \"{\\n  \\\"$defs\\\": {\\n    \\\"AxisState\\\": {\\n      \\\"description\\\": \\\"\\u0421\\u043e\\u0441\\u0442\\u043e\\u044f\\u043d\\u0438\\u0435 \\u043e\\u0434\\u043d\\u043e\\u0439 \\u043e\\u0441\\u0438 \\u0441\\u043a\\u043e\\u0440\\u0438\\u043d\\u0433\\u0430 (`PROJECT_LOGIC \\u00a711.2`).\\\\n\\\\n`unknown` \\u2014 \\u0434\\u0430\\u043d\\u043d\\u044b\\u0445 \\u043d\\u0435\\u0442; \\u041d\\u0415 \\u0442\\u043e \\u0436\\u0435 \\u0441\\u0430\\u043c\\u043e\\u0435, \\u0447\\u0442\\u043e `conflict` \\u2014 \\u043f\\u0440\\u044f\\u043c\\u043e\\u0435 \\u043f\\u0440\\u043e\\u0442\\u0438\\u0432\\u043e\\u0440\\u0435\\u0447\\u0438\\u0435.\\\",\\n      \\\"enum\\\": [\\n        \\\"match\\\",\\n        \\\"conflict\\\",\\n        \\\"unknown\\\"\\n      ],\\n      \\\"title\\\": \\\"AxisState\\\",\\n      \\\"type\\\": \\\"string\\\"\\n    },\\n    \\\"CandidateProfile\\\": {\\n      \\\"additionalProperties\\\": false,\\n      \\\"description\\\": \\\"\\u0418\\u0437\\u0432\\u043b\\u0435\\u0447\\u0451\\u043d\\u043d\\u044b\\u0439 \\u043f\\u0440\\u043e\\u0444\\u0438\\u043b\\u044c \\u043a\\u0430\\u043d\\u0434\\u0438\\u0434\\u0430\\u0442\\u0430.\\\\n\\\\n\\u041e\\u0442\\u0441\\u0443\\u0442\\u0441\\u0442\\u0432\\u0438\\u0435 \\u0434\\u0430\\u043d\\u043d\\u044b\\u0445 \\u2014 \\u0441\\u0442\\u0440\\u043e\\u0433\\u043e `null`, \\u043d\\u0435 \\u043f\\u0443\\u0441\\u0442\\u0430\\u044f \\u0441\\u0442\\u0440\\u043e\\u043a\\u0430 \\u0438 \\u043d\\u0435 \\u0434\\u043e\\u0433\\u0430\\u0434\\u043a\\u0430 (\\u0442\\u0440\\u0435\\u0431\\u043e\\u0432\\u0430\\u043d\\u0438\\u0435 5):\\\\n\\u0441\\u0442\\u0440\\u043e\\u043a\\u043e\\u0432\\u044b\\u0435 \\u043f\\u043e\\u043b\\u044f \\u0438\\u043c\\u0435\\u044e\\u0442 \\u0442\\u0438\\u043f `NonEmptyStr | None`, \\u043f\\u043e\\u044d\\u0442\\u043e\\u043c\\u0443 `\\\\\\\"\\\\\\\"` \\u043e\\u0442\\u0432\\u0435\\u0440\\u0433\\u0430\\u0435\\u0442\\u0441\\u044f \\u2014\\\\n\\u043c\\u043e\\u0434\\u0435\\u043b\\u044c \\u043e\\u0431\\u044f\\u0437\\u0430\\u043d\\u0430 \\u0432\\u0435\\u0440\\u043d\\u0443\\u0442\\u044c `null`.\\\",\\n      \\\"properties\\\": {\\n        \\\"experience_years\\\": {\\n          \\\"anyOf\\\": [\\n            {\\n              \\\"minimum\\\": 0,\\n              \\\"type\\\": \\\"integer\\\"\\n            },\\n            {\\n              \\\"type\\\": \\\"null\\\"\\n            }\\n          ],\\n          \\\"default\\\": null,\\n          \\\"title\\\": \\\"Experience Years\\\"\\n        },\\n        \\\"industries\\\": {\\n          \\\"items\\\": {\\n            \\\"minLength\\\": 1,\\n            \\\"type\\\": \\\"string\\\"\\n          },\\n          \\\"title\\\": \\\"Industries\\\",\\n          \\\"type\\\": \\\"array\\\"\\n        },\\n        \\\"languages\\\": {\\n          \\\"items\\\": {\\n            \\\"minLength\\\": 1,\\n            \\\"type\\\": \\\"string\\\"\\n          },\\n          \\\"title\\\": \\\"Languages\\\",\\n          \\\"type\\\": \\\"array\\\"\\n        },\\n        \\\"location\\\": {\\n          \\\"anyOf\\\": [\\n            {\\n              \\\"minLength\\\": 1,\\n              \\\"type\\\": \\\"string\\\"\\n            },\\n            {\\n              \\\"type\\\": \\\"null\\\"\\n            }\\n          ],\\n          \\\"default\\\": null,\\n          \\\"title\\\": \\\"Location\\\"\\n        },\\n        \\\"name\\\": {\\n          \\\"anyOf\\\": [\\n            {\\n              \\\"minLength\\\": 1,\\n              \\\"type\\\": \\\"string\\\"\\n            },\\n            {\\n              \\\"type\\\": \\\"null\\\"\\n            }\\n          ],\\n          \\\"default\\\": null,\\n          \\\"title\\\": \\\"Name\\\"\\n        },\\n        \\\"notice_period\\\": {\\n          \\\"anyOf\\\": [\\n            {\\n              \\\"minLength\\\": 1,\\n              \\\"type\\\": \\\"string\\\"\\n            },\\n            {\\n              \\\"type\\\": \\\"null\\\"\\n            }\\n          ],\\n          \\\"default\\\": null,\\n          \\\"title\\\": \\\"Notice Period\\\"\\n        },\\n        \\\"roles\\\": {\\n          \\\"items\\\": {\\n            \\\"minLength\\\": 1,\\n            \\\"type\\\": \\\"string\\\"\\n          },\\n          \\\"title\\\": \\\"Roles\\\",\\n          \\\"type\\\": \\\"array\\\"\\n        },\\n        \\\"salary_expectation\\\": {\\n          \\\"anyOf\\\": [\\n            {\\n              \\\"minLength\\\": 1,\\n              \\\"type\\\": \\\"string\\\"\\n            },\\n            {\\n              \\\"type\\\": \\\"null\\\"\\n            }\\n          ],\\n          \\\"default\\\": null,\\n          \\\"title\\\": \\\"Salary Expectation\\\"\\n        },\\n        \\\"seniority\\\": {\\n          \\\"anyOf\\\": [\\n            {\\n              \\\"minLength\\\": 1,\\n              \\\"type\\\": \\\"string\\\"\\n            },\\n            {\\n              \\\"type\\\": \\\"null\\\"\\n            }\\n          ],\\n          \\\"default\\\": null,\\n          \\\"title\\\": \\\"Seniority\\\"\\n        },\\n        \\\"skills\\\": {\\n          \\\"items\\\": {\\n            \\\"minLength\\\": 1,\\n            \\\"type\\\": \\\"string\\\"\\n          },\\n          \\\"title\\\": \\\"Skills\\\",\\n          \\\"type\\\": \\\"array\\\"\\n        },\\n        \\\"telegram_username\\\": {\\n          \\\"anyOf\\\": [\\n            {\\n              \\\"minLength\\\": 1,\\n              \\\"type\\\": \\\"string\\\"\\n            },\\n            {\\n              \\\"type\\\": \\\"null\\\"\\n            }\\n          ],\\n          \\\"default\\\": null,\\n          \\\"title\\\": \\\"Telegram Username\\\"\\n        },\\n        \\\"work_modes\\\": {\\n          \\\"items\\\": {\\n            \\\"$ref\\\": \\\"#/$defs/WorkMode\\\"\\n          },\\n          \\\"title\\\": \\\"Work Modes\\\",\\n          \\\"type\\\": \\\"array\\\"\\n        }\\n      },\\n      \\\"title\\\": \\\"CandidateProfile\\\",\\n      \\\"type\\\": \\\"object\\\"\\n    },\\n    \\\"Evidence\\\": {\\n      \\\"additionalProperties\\\": false,\\n      \\\"description\\\": \\\"\\u041f\\u043e\\u0434\\u0442\\u0432\\u0435\\u0440\\u0436\\u0434\\u0435\\u043d\\u0438\\u0435 \\u0432\\u044b\\u0432\\u043e\\u0434\\u0430: \\u0438\\u043c\\u044f \\u043f\\u043e\\u043b\\u044f + \\u043a\\u043e\\u0440\\u043e\\u0442\\u043a\\u0430\\u044f \\u0446\\u0438\\u0442\\u0430\\u0442\\u0430 \\u0438\\u0437 \\u0438\\u0441\\u0445\\u043e\\u0434\\u043d\\u043e\\u0433\\u043e \\u0442\\u0435\\u043a\\u0441\\u0442\\u0430.\\\\n\\\\n`quote` \\u043d\\u0435 \\u043d\\u043e\\u0440\\u043c\\u0430\\u043b\\u0438\\u0437\\u0443\\u0435\\u0442\\u0441\\u044f \\u2014 \\u044d\\u0442\\u043e \\u0434\\u043e\\u0441\\u043b\\u043e\\u0432\\u043d\\u044b\\u0439 \\u0444\\u0440\\u0430\\u0433\\u043c\\u0435\\u043d\\u0442 \\u0441\\u043e\\u043e\\u0431\\u0449\\u0435\\u043d\\u0438\\u044f (\\u0442\\u0440\\u0435\\u0431\\u043e\\u0432\\u0430\\u043d\\u0438\\u0435 6).\\\\n\\u041d\\u0435\\u0442 evidence \\u2192 \\u0437\\u043d\\u0430\\u0447\\u0435\\u043d\\u0438\\u0435 \\u043f\\u043e\\u043b\\u044f \\u043e\\u0431\\u044f\\u0437\\u0430\\u043d\\u043e \\u0431\\u044b\\u0442\\u044c `null` (\\u0441\\u043c. `CandidateProfile`).\\\",\\n      \\\"properties\\\": {\\n        \\\"field\\\": {\\n          \\\"minLength\\\": 1,\\n          \\\"title\\\": \\\"Field\\\",\\n          \\\"type\\\": \\\"string\\\"\\n        },\\n        \\\"quote\\\": {\\n          \\\"title\\\": \\\"Quote\\\",\\n          \\\"type\\\": \\\"string\\\"\\n        }\\n      },\\n      \\\"required\\\": [\\n        \\\"field\\\",\\n        \\\"quote\\\"\\n      ],\\n      \\\"title\\\": \\\"Evidence\\\",\\n      \\\"type\\\": \\\"object\\\"\\n    },\\n    \\\"MessageClass\\\": {\\n      \\\"description\\\": \\\"\\u041a\\u043b\\u0430\\u0441\\u0441 \\u0441\\u043e\\u043e\\u0431\\u0449\\u0435\\u043d\\u0438\\u044f \\u043f\\u043e \\u0432\\u0435\\u0440\\u0441\\u0438\\u0438 \\u043c\\u043e\\u0434\\u0435\\u043b\\u0438 (`prompts/\\u2026`, `PROJECT_LOGIC \\u00a78 \\u0448\\u0430\\u0433 6`).\\\",\\n      \\\"enum\\\": [\\n        \\\"candidate\\\",\\n        \\\"vacancy\\\",\\n        \\\"recruiter_or_agency\\\",\\n        \\\"service_or_advertising\\\",\\n        \\\"conversation\\\",\\n        \\\"uncertain\\\"\\n      ],\\n      \\\"title\\\": \\\"MessageClass\\\",\\n      \\\"type\\\": \\\"string\\\"\\n    },\\n    \\\"MessageLanguage\\\": {\\n      \\\"description\\\": \\\"\\u041e\\u043f\\u0440\\u0435\\u0434\\u0435\\u043b\\u0451\\u043d\\u043d\\u044b\\u0439 \\u043c\\u043e\\u0434\\u0435\\u043b\\u044c\\u044e \\u044f\\u0437\\u044b\\u043a \\u0441\\u043e\\u043e\\u0431\\u0449\\u0435\\u043d\\u0438\\u044f.\\\\n\\\\n\\u0428\\u0438\\u0440\\u0435, \\u0447\\u0435\\u043c `LanguageCode`: \\u043c\\u043e\\u0434\\u0435\\u043b\\u044c \\u043c\\u043e\\u0436\\u0435\\u0442 \\u0443\\u0432\\u0438\\u0434\\u0435\\u0442\\u044c \\u0441\\u043c\\u0435\\u0448\\u0430\\u043d\\u043d\\u044b\\u0439 \\u0438\\u043b\\u0438 \\u0438\\u043d\\u043e\\u0439 \\u044f\\u0437\\u044b\\u043a.\\\\n\\u041a\\u043e\\u0434\\u044b uk/ru/en \\u0441\\u043e\\u0432\\u043f\\u0430\\u0434\\u0430\\u044e\\u0442 \\u0441 `LanguageCode`, \\u043d\\u043e \\u044d\\u0442\\u043e \\u0440\\u0430\\u0437\\u043d\\u044b\\u0435 \\u043f\\u0435\\u0440\\u0435\\u0447\\u0438\\u0441\\u043b\\u0435\\u043d\\u0438\\u044f \\u2014\\\\nwhitelist \\u0438\\u0441\\u0442\\u043e\\u0447\\u043d\\u0438\\u043a\\u0430 \\u0438 \\u0440\\u0435\\u0437\\u0443\\u043b\\u044c\\u0442\\u0430\\u0442 \\u0434\\u0435\\u0442\\u0435\\u043a\\u0446\\u0438\\u0438 \\u043d\\u0435 \\u043e\\u0434\\u043d\\u043e \\u0438 \\u0442\\u043e \\u0436\\u0435.\\\",\\n      \\\"enum\\\": [\\n        \\\"uk\\\",\\n        \\\"ru\\\",\\n        \\\"en\\\",\\n        \\\"mixed\\\",\\n        \\\"other\\\"\\n      ],\\n      \\\"title\\\": \\\"MessageLanguage\\\",\\n      \\\"type\\\": \\\"string\\\"\\n    },\\n    \\\"RoleVerdict\\\": {\\n      \\\"description\\\": \\\"\\u0412\\u0435\\u0440\\u0434\\u0438\\u043a\\u0442 \\u043c\\u043e\\u0434\\u0435\\u043b\\u0438 \\u043e \\u0441\\u043e\\u0432\\u043f\\u0430\\u0434\\u0435\\u043d\\u0438\\u0438 \\u0440\\u043e\\u043b\\u0438 (ADR-0006). \\u041d\\u0435 \\u0447\\u0438\\u0441\\u043b\\u043e \\u2014 enum.\\\\n\\\\n\\u041a\\u043e\\u0434 \\u043f\\u0440\\u0435\\u0432\\u0440\\u0430\\u0449\\u0430\\u0435\\u0442 \\u0432\\u0435\\u0440\\u0434\\u0438\\u043a\\u0442 \\u0432 \\u0431\\u0430\\u043b\\u043b\\u044b; \\u043c\\u043e\\u0434\\u0435\\u043b\\u044c \\u0431\\u0430\\u043b\\u043b\\u043e\\u0432 \\u043d\\u0435 \\u0432\\u044b\\u0441\\u0442\\u0430\\u0432\\u043b\\u044f\\u0435\\u0442.\\\",\\n      \\\"enum\\\": [\\n        \\\"exact\\\",\\n        \\\"related\\\",\\n        \\\"unrelated\\\",\\n        \\\"unknown\\\"\\n      ],\\n      \\\"title\\\": \\\"RoleVerdict\\\",\\n      \\\"type\\\": \\\"string\\\"\\n    },\\n    \\\"TriggeredDisqualifier\\\": {\\n      \\\"additionalProperties\\\": false,\\n      \\\"description\\\": \\\"\\u041e\\u0434\\u043d\\u043e \\u0441\\u0440\\u0430\\u0431\\u043e\\u0442\\u0430\\u0432\\u0448\\u0435\\u0435 \\u0438\\u0441\\u043a\\u043b\\u044e\\u0447\\u0430\\u044e\\u0449\\u0435\\u0435 \\u0443\\u0441\\u043b\\u043e\\u0432\\u0438\\u0435 \\u0432\\u0430\\u043a\\u0430\\u043d\\u0441\\u0438\\u0438 (Phase 6.1).\\\\n\\\\n`disqualifier_id` \\u2014 \\u0441\\u0441\\u044b\\u043b\\u043a\\u0430 \\u043d\\u0430 `id` \\u043e\\u0434\\u043d\\u043e\\u0433\\u043e \\u0438\\u0437\\\\n`VacancyPromptView.disqualifiers`, \\u043e\\u0442\\u043f\\u0440\\u0430\\u0432\\u043b\\u0435\\u043d\\u043d\\u044b\\u0445 \\u0438\\u043c\\u0435\\u043d\\u043d\\u043e \\u0432 \\u044d\\u0442\\u043e\\u043c \\u0437\\u0430\\u043f\\u0440\\u043e\\u0441\\u0435, \\u0430\\\\n\\u041d\\u0415 \\u043f\\u0435\\u0440\\u0435\\u0441\\u043a\\u0430\\u0437 \\u0442\\u0435\\u043a\\u0441\\u0442\\u0430 \\u0443\\u0441\\u043b\\u043e\\u0432\\u0438\\u044f: \\u043a\\u043e\\u0434 (`integrations/n8n_client.py::\\\\n_parse_response`) \\u043f\\u0440\\u043e\\u0432\\u0435\\u0440\\u044f\\u0435\\u0442, \\u0447\\u0442\\u043e `disqualifier_id` \\u0440\\u0435\\u0430\\u043b\\u044c\\u043d\\u043e \\u043f\\u0440\\u0438\\u043d\\u0430\\u0434\\u043b\\u0435\\u0436\\u0438\\u0442\\\\n\\u0432\\u0430\\u043a\\u0430\\u043d\\u0441\\u0438\\u0438 \\u0438\\u0437 \\u043e\\u0442\\u043f\\u0440\\u0430\\u0432\\u043b\\u0435\\u043d\\u043d\\u043e\\u0433\\u043e \\u043d\\u0430\\u0431\\u043e\\u0440\\u0430, \\u0442\\u0435\\u043c \\u0436\\u0435 \\u0441\\u043f\\u043e\\u0441\\u043e\\u0431\\u043e\\u043c \\u0438 \\u0441 \\u0442\\u0435\\u043c \\u0436\\u0435 \\u043f\\u0440\\u0430\\u0432\\u043e\\u043c \\u043d\\u0430\\\\n\\u0440\\u043e\\u0432\\u043d\\u043e \\u043e\\u0434\\u0438\\u043d response-retry, \\u0447\\u0442\\u043e \\u0438 \\u0441\\u0430\\u043c `vacancy_id` (\\u0442\\u0440\\u0435\\u0431\\u043e\\u0432\\u0430\\u043d\\u0438\\u0435 5). \\u041e\\u0434\\u0438\\u043d\\\\nbool \\u0437\\u0434\\u0435\\u0441\\u044c \\u043d\\u0435\\u0434\\u043e\\u0441\\u0442\\u0430\\u0442\\u043e\\u0447\\u0435\\u043d (\\u0442\\u0440\\u0435\\u0431\\u043e\\u0432\\u0430\\u043d\\u0438\\u0435 4): \\u043d\\u0435\\u043f\\u0440\\u043e\\u0437\\u0440\\u0430\\u0447\\u0435\\u043d \\u0438 \\u043d\\u0435 \\u0434\\u0430\\u0451\\u0442 \\u043f\\u0440\\u043e\\u0432\\u0435\\u0440\\u0438\\u0442\\u044c,\\\\n\\u043a\\u0430\\u043a\\u043e\\u0435 \\u0438\\u043c\\u0435\\u043d\\u043d\\u043e \\u0443\\u0441\\u043b\\u043e\\u0432\\u0438\\u0435 \\u0441\\u0440\\u0430\\u0431\\u043e\\u0442\\u0430\\u043b\\u043e \\u0438 \\u043f\\u043e\\u0447\\u0435\\u043c\\u0443.\\\\n\\\\n`evidence` \\u2014 \\u043a\\u043e\\u0440\\u043e\\u0442\\u043a\\u0430\\u044f \\u0446\\u0438\\u0442\\u0430\\u0442\\u0430 \\u0438\\u0437 \\u0441\\u043e\\u043e\\u0431\\u0449\\u0435\\u043d\\u0438\\u044f \\u043a\\u0430\\u043d\\u0434\\u0438\\u0434\\u0430\\u0442\\u0430, \\u043f\\u043e\\u0434\\u0442\\u0432\\u0435\\u0440\\u0436\\u0434\\u0430\\u044e\\u0449\\u0430\\u044f\\\\n\\u0441\\u0440\\u0430\\u0431\\u0430\\u0442\\u044b\\u0432\\u0430\\u043d\\u0438\\u0435 (\\u0442\\u043e\\u0442 \\u0436\\u0435 \\u043f\\u0440\\u0438\\u043d\\u0446\\u0438\\u043f, \\u0447\\u0442\\u043e `Evidence.quote` \\u2014 \\u043d\\u0435 \\u043d\\u043e\\u0440\\u043c\\u0430\\u043b\\u0438\\u0437\\u0443\\u0435\\u0442\\u0441\\u044f,\\\\n\\u0442\\u0440\\u0435\\u0431\\u043e\\u0432\\u0430\\u043d\\u0438\\u0435 6).\\\",\\n      \\\"properties\\\": {\\n        \\\"disqualifier_id\\\": {\\n          \\\"pattern\\\": \\\"^[a-z0-9_]+$\\\",\\n          \\\"title\\\": \\\"Disqualifier Id\\\",\\n          \\\"type\\\": \\\"string\\\"\\n        },\\n        \\\"evidence\\\": {\\n          \\\"title\\\": \\\"Evidence\\\",\\n          \\\"type\\\": \\\"string\\\"\\n        }\\n      },\\n      \\\"required\\\": [\\n        \\\"disqualifier_id\\\",\\n        \\\"evidence\\\"\\n      ],\\n      \\\"title\\\": \\\"TriggeredDisqualifier\\\",\\n      \\\"type\\\": \\\"object\\\"\\n    },\\n    \\\"VacancyAssessment\\\": {\\n      \\\"additionalProperties\\\": false,\\n      \\\"description\\\": \\\"\\u041e\\u0446\\u0435\\u043d\\u043a\\u0430 \\u0441\\u043e\\u043e\\u0442\\u0432\\u0435\\u0442\\u0441\\u0442\\u0432\\u0438\\u044f \\u043e\\u0434\\u043d\\u043e\\u0439 \\u0430\\u043a\\u0442\\u0438\\u0432\\u043d\\u043e\\u0439 \\u0432\\u0430\\u043a\\u0430\\u043d\\u0441\\u0438\\u0438.\\\\n\\\\n`role_verdict` \\u0438 `axes` \\u2014 enum-\\u0432\\u0435\\u0440\\u0434\\u0438\\u043a\\u0442\\u044b, \\u043d\\u0435 \\u0447\\u0438\\u0441\\u043b\\u0430. \\u0418\\u0442\\u043e\\u0433\\u043e\\u0432\\u044b\\u0439 score \\u0438\\u0437 \\u043d\\u0438\\u0445\\\\n\\u0441\\u0447\\u0438\\u0442\\u0430\\u0435\\u0442 \\u043a\\u043e\\u0434 (ADR-0006); \\u0437\\u0434\\u0435\\u0441\\u044c \\u0447\\u0438\\u0441\\u0435\\u043b \\u043d\\u0435\\u0442 \\u043d\\u0430\\u043c\\u0435\\u0440\\u0435\\u043d\\u043d\\u043e.\\\\n\\\\n`triggered_disqualifiers` \\u2014 \\u043e\\u0431\\u044f\\u0437\\u0430\\u0442\\u0435\\u043b\\u044c\\u043d\\u043e\\u0435 \\u043f\\u043e\\u043b\\u0435 (\\u0431\\u0435\\u0437 \\u0437\\u043d\\u0430\\u0447\\u0435\\u043d\\u0438\\u044f \\u043f\\u043e\\\\n\\u0443\\u043c\\u043e\\u043b\\u0447\\u0430\\u043d\\u0438\\u044e): \\u043c\\u043e\\u0434\\u0435\\u043b\\u044c \\u043e\\u0431\\u044f\\u0437\\u0430\\u043d\\u0430 \\u0432\\u0435\\u0440\\u043d\\u0443\\u0442\\u044c \\u043f\\u0443\\u0441\\u0442\\u043e\\u0439 \\u0441\\u043f\\u0438\\u0441\\u043e\\u043a, \\u0435\\u0441\\u043b\\u0438 \\u043d\\u0438 \\u043e\\u0434\\u043d\\u043e \\u0443\\u0441\\u043b\\u043e\\u0432\\u0438\\u0435\\\\n\\u043d\\u0435 \\u0441\\u0440\\u0430\\u0431\\u043e\\u0442\\u0430\\u043b\\u043e, \\u0430 \\u043d\\u0435 \\u043e\\u043f\\u0443\\u0441\\u0442\\u0438\\u0442\\u044c \\u043f\\u043e\\u043b\\u0435 (\\u0442\\u0440\\u0435\\u0431\\u043e\\u0432\\u0430\\u043d\\u0438\\u0435 6, Phase 6.1). \\u0420\\u0435\\u0448\\u0435\\u043d\\u0438\\u0435 \\u043e\\\\n\\u0442\\u043e\\u043c, \\u0447\\u0442\\u043e \\u0441\\u0440\\u0430\\u0431\\u043e\\u0442\\u0430\\u0432\\u0448\\u0438\\u0439 disqualifier \\u043e\\u0437\\u043d\\u0430\\u0447\\u0430\\u0435\\u0442 \\u0434\\u043b\\u044f \\u0441\\u043a\\u043e\\u0440\\u0438\\u043d\\u0433\\u0430/gate \\u2014 \\u043a\\u043e\\u0434\\\\n(`matching/scoring.py`), \\u043d\\u0435 \\u044d\\u0442\\u0430 \\u043c\\u043e\\u0434\\u0435\\u043b\\u044c.\\\",\\n      \\\"properties\\\": {\\n        \\\"axes\\\": {\\n          \\\"$ref\\\": \\\"#/$defs/VacancyAxes\\\"\\n        },\\n        \\\"conflicts\\\": {\\n          \\\"items\\\": {\\n            \\\"minLength\\\": 1,\\n            \\\"type\\\": \\\"string\\\"\\n          },\\n          \\\"title\\\": \\\"Conflicts\\\",\\n          \\\"type\\\": \\\"array\\\"\\n        },\\n        \\\"matched\\\": {\\n          \\\"items\\\": {\\n            \\\"minLength\\\": 1,\\n            \\\"type\\\": \\\"string\\\"\\n          },\\n          \\\"title\\\": \\\"Matched\\\",\\n          \\\"type\\\": \\\"array\\\"\\n        },\\n        \\\"role_verdict\\\": {\\n          \\\"$ref\\\": \\\"#/$defs/RoleVerdict\\\"\\n        },\\n        \\\"triggered_disqualifiers\\\": {\\n          \\\"items\\\": {\\n            \\\"$ref\\\": \\\"#/$defs/TriggeredDisqualifier\\\"\\n          },\\n          \\\"title\\\": \\\"Triggered Disqualifiers\\\",\\n          \\\"type\\\": \\\"array\\\"\\n        },\\n        \\\"unknown\\\": {\\n          \\\"items\\\": {\\n            \\\"minLength\\\": 1,\\n            \\\"type\\\": \\\"string\\\"\\n          },\\n          \\\"title\\\": \\\"Unknown\\\",\\n          \\\"type\\\": \\\"array\\\"\\n        },\\n        \\\"vacancy_id\\\": {\\n          \\\"pattern\\\": \\\"^[a-z0-9_]+$\\\",\\n          \\\"title\\\": \\\"Vacancy Id\\\",\\n          \\\"type\\\": \\\"string\\\"\\n        }\\n      },\\n      \\\"required\\\": [\\n        \\\"vacancy_id\\\",\\n        \\\"role_verdict\\\",\\n        \\\"axes\\\",\\n        \\\"triggered_disqualifiers\\\"\\n      ],\\n      \\\"title\\\": \\\"VacancyAssessment\\\",\\n      \\\"type\\\": \\\"object\\\"\\n    },\\n    \\\"VacancyAxes\\\": {\\n      \\\"additionalProperties\\\": false,\\n      \\\"description\\\": \\\"\\u0421\\u043e\\u0441\\u0442\\u043e\\u044f\\u043d\\u0438\\u0435 \\u0448\\u0435\\u0441\\u0442\\u0438 \\u043e\\u0441\\u0435\\u0439 \\u0441\\u043a\\u043e\\u0440\\u0438\\u043d\\u0433\\u0430 \\u0434\\u043b\\u044f \\u043e\\u0434\\u043d\\u043e\\u0439 \\u0432\\u0430\\u043a\\u0430\\u043d\\u0441\\u0438\\u0438.\\\\n\\\\n\\u0412\\u0441\\u0435 \\u043e\\u0441\\u0438 \\u043e\\u0431\\u044f\\u0437\\u0430\\u0442\\u0435\\u043b\\u044c\\u043d\\u044b: \\u043f\\u0440\\u043e\\u043f\\u0443\\u0441\\u043a \\u0438\\u043b\\u0438 \\u043b\\u0438\\u0448\\u043d\\u044f\\u044f \\u043e\\u0441\\u044c \\u2014 \\u043d\\u0435\\u0432\\u0430\\u043b\\u0438\\u0434\\u043d\\u044b\\u0439 \\u043e\\u0442\\u0432\\u0435\\u0442. `unknown`\\\\n\\u043e\\u0442\\u043b\\u0438\\u0447\\u0430\\u0435\\u0442\\u0441\\u044f \\u043e\\u0442 `conflict` (`PROJECT_LOGIC \\u00a711.2`).\\\",\\n      \\\"properties\\\": {\\n        \\\"experience\\\": {\\n          \\\"$ref\\\": \\\"#/$defs/AxisState\\\"\\n        },\\n        \\\"industry\\\": {\\n          \\\"$ref\\\": \\\"#/$defs/AxisState\\\"\\n        },\\n        \\\"language\\\": {\\n          \\\"$ref\\\": \\\"#/$defs/AxisState\\\"\\n        },\\n        \\\"location\\\": {\\n          \\\"$ref\\\": \\\"#/$defs/AxisState\\\"\\n        },\\n        \\\"must_have\\\": {\\n          \\\"$ref\\\": \\\"#/$defs/AxisState\\\"\\n        },\\n        \\\"role\\\": {\\n          \\\"$ref\\\": \\\"#/$defs/AxisState\\\"\\n        }\\n      },\\n      \\\"required\\\": [\\n        \\\"role\\\",\\n        \\\"must_have\\\",\\n        \\\"experience\\\",\\n        \\\"industry\\\",\\n        \\\"location\\\",\\n        \\\"language\\\"\\n      ],\\n      \\\"title\\\": \\\"VacancyAxes\\\",\\n      \\\"type\\\": \\\"object\\\"\\n    },\\n    \\\"WorkMode\\\": {\\n      \\\"description\\\": \\\"\\u0424\\u043e\\u0440\\u043c\\u0430\\u0442 \\u0440\\u0430\\u0431\\u043e\\u0442\\u044b \\u0432\\u0430\\u043a\\u0430\\u043d\\u0441\\u0438\\u0438/\\u043a\\u0430\\u043d\\u0434\\u0438\\u0434\\u0430\\u0442\\u0430.\\\",\\n      \\\"enum\\\": [\\n        \\\"remote\\\",\\n        \\\"hybrid\\\",\\n        \\\"office\\\"\\n      ],\\n      \\\"title\\\": \\\"WorkMode\\\",\\n      \\\"type\\\": \\\"string\\\"\\n    }\\n  },\\n  \\\"$schema\\\": \\\"https://json-schema.org/draft/2020-12/schema\\\",\\n  \\\"additionalProperties\\\": false,\\n  \\\"description\\\": \\\"\\u041f\\u0440\\u043e\\u0432\\u0430\\u043b\\u0438\\u0434\\u0438\\u0440\\u043e\\u0432\\u0430\\u043d\\u043d\\u044b\\u0439 \\u043e\\u0442\\u0432\\u0435\\u0442 \\u043c\\u043e\\u0434\\u0435\\u043b\\u0438.\\\\n\\\\n\\u0421\\u043e\\u0434\\u0435\\u0440\\u0436\\u0438\\u0442 \\u043a\\u043b\\u0430\\u0441\\u0441\\u0438\\u0444\\u0438\\u043a\\u0430\\u0446\\u0438\\u044e, `candidate_confidence`, \\u044f\\u0437\\u044b\\u043a, \\u0438\\u0437\\u0432\\u043b\\u0435\\u0447\\u0451\\u043d\\u043d\\u044b\\u0439 \\u043f\\u0440\\u043e\\u0444\\u0438\\u043b\\u044c,\\\\nevidence \\u0438 \\u043f\\u043e\\u043e\\u043e\\u0441\\u043d\\u0443\\u044e \\u043e\\u0446\\u0435\\u043d\\u043a\\u0443 \\u0432\\u0430\\u043a\\u0430\\u043d\\u0441\\u0438\\u0439. \\u041d\\u0415 \\u0441\\u043e\\u0434\\u0435\\u0440\\u0436\\u0438\\u0442 \\u0438\\u0442\\u043e\\u0433\\u043e\\u0432\\u043e\\u0433\\u043e score,\\\\nprofile_quality_score \\u0438 \\u0440\\u0435\\u0448\\u0435\\u043d\\u0438\\u044f \\u043e Talent Pool \\u2014 `extra=\\\\\\\"forbid\\\\\\\"` \\u043e\\u0442\\u0432\\u0435\\u0440\\u0433\\u043d\\u0435\\u0442 \\u0438\\u0445,\\\\n\\u0435\\u0441\\u043b\\u0438 \\u043c\\u043e\\u0434\\u0435\\u043b\\u044c \\u043f\\u043e\\u043f\\u044b\\u0442\\u0430\\u0435\\u0442\\u0441\\u044f \\u0432\\u0435\\u0440\\u043d\\u0443\\u0442\\u044c (ADR-0006, \\u0442\\u0440\\u0435\\u0431\\u043e\\u0432\\u0430\\u043d\\u0438\\u0435 4).\\\",\\n  \\\"properties\\\": {\\n    \\\"candidate\\\": {\\n      \\\"anyOf\\\": [\\n        {\\n          \\\"$ref\\\": \\\"#/$defs/CandidateProfile\\\"\\n        },\\n        {\\n          \\\"type\\\": \\\"null\\\"\\n        }\\n      ],\\n      \\\"default\\\": null\\n    },\\n    \\\"candidate_confidence\\\": {\\n      \\\"maximum\\\": 1.0,\\n      \\\"minimum\\\": 0.0,\\n      \\\"title\\\": \\\"Candidate Confidence\\\",\\n      \\\"type\\\": \\\"number\\\"\\n    },\\n    \\\"evidence\\\": {\\n      \\\"items\\\": {\\n        \\\"$ref\\\": \\\"#/$defs/Evidence\\\"\\n      },\\n      \\\"title\\\": \\\"Evidence\\\",\\n      \\\"type\\\": \\\"array\\\"\\n    },\\n    \\\"language\\\": {\\n      \\\"$ref\\\": \\\"#/$defs/MessageLanguage\\\"\\n    },\\n    \\\"message_class\\\": {\\n      \\\"$ref\\\": \\\"#/$defs/MessageClass\\\"\\n    },\\n    \\\"vacancy_assessments\\\": {\\n      \\\"items\\\": {\\n        \\\"$ref\\\": \\\"#/$defs/VacancyAssessment\\\"\\n      },\\n      \\\"title\\\": \\\"Vacancy Assessments\\\",\\n      \\\"type\\\": \\\"array\\\"\\n    }\\n  },\\n  \\\"required\\\": [\\n    \\\"message_class\\\",\\n    \\\"candidate_confidence\\\",\\n    \\\"language\\\"\\n  ],\\n  \\\"title\\\": \\\"AnalysisResponse\\\",\\n  \\\"type\\\": \\\"object\\\"\\n}\\n\";\n\n// Сборка messages для DeepSeek: статичный префикс (system prompt → JSON\n// schema → few-shot examples → вакансии) ‖ переменное (author → message), строго в\n// этом порядке (COST_MODEL §3 — любое переменное выше границы обнуляет кэш для ВСЕХ\n// запросов — самая дорогая ошибка в проекте). Вакансии приходят в самом\n// запросе (request.vacancies, уже детерминированно отсортированы Python-стороной,\n// build_vacancy_prompt_views) — n8n только сериализует их как есть, не пересортирует.\n//\n// FEW-SHOT EXAMPLES — НЕ ЗАПОЛНЕНО: в репозитории нет файла с примерами\n// (prompts/ содержит только candidate_analysis_system.md/candidate_analysis_user.md).\n// Вставлять выдуманные примеры здесь — значит изобрести их в проекте\n// вместо того, чтобы оставить точный блокер — не делается. Блок оставлен\n// пустым намеренно, не пропущен.\n\nconst req = $('Verify HMAC + parse body').first().json.request;\n\nconst messages = [\n  { role: 'system', content: SYSTEM_PROMPT_TEXT },\n  { role: 'system', content: '## JSON Schema (AnalysisResponse)\\n\\n' + RESPONSE_SCHEMA_TEXT },\n  { role: 'system', content: '## Active vacancies\\n\\n' + JSON.stringify(req.vacancies || [], null, 2) },\n  {\n    role: 'user',\n    content:\n      '## Author (public metadata)\\n\\n```json\\n' + JSON.stringify(req.message.author, null, 2) +\n      '\\n```\\n\\n## Message\\n\\nSource: ' + req.source.name +\n      '\\nPublished: ' + req.message.published_at +\n      '\\n\\n```text\\n' + req.message.text + '\\n```\\n\\n---\\n\\n' +\n      'Analyse the message above against the active vacancies. Return only valid json ' +\n      'matching the schema.\\n\\nRemember: no scores, no percentages. Enum verdicts and ' +\n      'evidence only. `triggered_disqualifiers` is required for every vacancy — an empty ' +\n      'list if none apply.',\n  },\n];\n\nreturn { json: { messages: messages } };\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "continueOnFail": false,
+      "name": "Build DeepSeek messages",
+      "id": "build_messages",
+      "position": [
+        880,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.deepseek.com/chat/completions",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({model: 'deepseek-v4-flash', thinking: {type: 'disabled'}, response_format: {type: 'json_object'}, temperature: 0, messages: $json.messages}) }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "continueOnFail": false,
+      "name": "DeepSeek chat completion",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_DEEPSEEK_CREDENTIAL_ID",
+          "name": "DeepSeek API Key (HTTP Header Auth)"
+        }
+      },
+      "id": "deepseek_call",
+      "position": [
+        1100,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Извлечь и легко структурно проверить ответ DeepSeek. НЕ полная Pydantic-валидация\n// (та остаётся исключительно на стороне Python — N8nAnalysisClient._parse_response,\n// PROJECT_RULES §4) — только проверка \"это вообще JSON с ожидаемой формой\n// chat-completion ответа\". Невалидный JSON здесь → throw → ошибка воркфлоу, Python\n// увидит это как сбой и сам решит про response-retry (max_response_retries=1,\n// integrations/n8n_client.py) — внутри этого workflow повтора нет (requirement 4: ровно\n// один вызов DeepSeek на выполнение workflow).\n\nconst completion = $json;\nif (!completion.choices || !completion.choices[0] || !completion.choices[0].message) {\n  throw new Error('deepseek_response_missing_choices');\n}\nconst content = completion.choices[0].message.content;\nif (typeof content !== 'string') {\n  throw new Error('deepseek_content_not_string');\n}\nlet parsed;\ntry {\n  parsed = JSON.parse(content);\n} catch (e) {\n  throw new Error('deepseek_content_not_valid_json');\n}\nif (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {\n  throw new Error('deepseek_content_not_json_object');\n}\n\n// ADR-0015 (docs/COST_MODEL.md §3.2): forward DeepSeek's token/cache usage\n// as a sibling field so Python can log cache-hit ratio to system_events.\n// Python pops this key before Pydantic-validating the rest as\n// AnalysisResponse (extra=forbid would otherwise reject it) - see\n// integrations/n8n_client.py::_parse_response. Best-effort: if DeepSeek ever\n// omits usage, this is just undefined -> null, not a failure.\nparsed.usage = completion.usage || null;\n\nreturn { json: parsed };\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "continueOnFail": false,
+      "name": "Extract + structurally validate model output",
+      "id": "extract",
+      "position": [
+        1320,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "name": "Respond 200 (analysis)",
+      "id": "respond_ok",
+      "position": [
+        1540,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {error: 'replay_detected'} }}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "name": "Respond 401 (replay)",
+      "id": "respond_replay",
+      "position": [
+        880,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC + parse body",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC + parse body": {
+      "main": [
+        [
+          {
+            "node": "Nonce gate (Redis INCR+EXPIRE)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nonce gate (Redis INCR+EXPIRE)": {
+      "main": [
+        [
+          {
+            "node": "Nonce fresh? (count == 1)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Nonce fresh? (count == 1)": {
+      "main": [
+        [
+          {
+            "node": "Build DeepSeek messages",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond 401 (replay)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build DeepSeek messages": {
+      "main": [
+        [
+          {
+            "node": "DeepSeek chat completion",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DeepSeek chat completion": {
+      "main": [
+        [
+          {
+            "node": "Extract + structurally validate model output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract + structurally validate model output": {
+      "main": [
+        [
+          {
+            "node": "Respond 200 (analysis)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {},
+  "meta": {
+    "description": "ADR-0003/0010/0011/0012. Настройки перед активацией: n8n/workflows/DESIGN.md «Инструкция импорта»."
+  }
+}

@@ -1,0 +1,392 @@
+{
+  "$defs": {
+    "AxisState": {
+      "description": "Состояние одной оси скоринга (`PROJECT_LOGIC §11.2`).\n\n`unknown` — данных нет; НЕ то же самое, что `conflict` — прямое противоречие.",
+      "enum": [
+        "match",
+        "conflict",
+        "unknown"
+      ],
+      "title": "AxisState",
+      "type": "string"
+    },
+    "MessageLanguage": {
+      "description": "Определённый моделью язык сообщения.\n\nШире, чем `LanguageCode`: модель может увидеть смешанный или иной язык.\nКоды uk/ru/en совпадают с `LanguageCode`, но это разные перечисления —\nwhitelist источника и результат детекции не одно и то же.",
+      "enum": [
+        "uk",
+        "ru",
+        "en",
+        "mixed",
+        "other"
+      ],
+      "title": "MessageLanguage",
+      "type": "string"
+    },
+    "ReportedDisqualifier": {
+      "additionalProperties": false,
+      "description": "Одно сработавшее исключающее условие, готовое для показа рекрутеру.\n\nРазрешает `disqualifier_id` (`dq_1`, …) в текст самого условия\n(`VacancyConfig.disqualifiers`, через `VacancyPromptView.from_config`) —\nрекрутёру не нужен технический ID, только формулировка. `evidence` —\nцитата кандидата (требование 6): не нормализуется, экранируется\nрендерером как любой другой кандидатский текст.",
+      "properties": {
+        "evidence": {
+          "title": "Evidence",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "evidence"
+      ],
+      "title": "ReportedDisqualifier",
+      "type": "object"
+    },
+    "ScoringResult": {
+      "additionalProperties": false,
+      "description": "Результат детерминированного скоринга одной вакансии (ADR-0005).\n\nДве РАЗДЕЛЬНЫЕ величины, не одна (наивная сумма запрещена):\n- `relevance` — `100 * earned / available` по осям, где состояние != `unknown`;\n- `coverage`  — сколько вообще известно (Σ весов осей != `unknown`), 0..100.\n\n`unknown` — вне знаменателя, `conflict` — в знаменателе (это реальное\nнесоответствие). Поэтому это РАЗНЫЕ списки с разным вкладом в числа, схлопывать\nнельзя. Решение об отчёте (`relevance >= notification_threshold` И\n`coverage >= min_coverage`) принимает Phase 6 — здесь только результат.\n`scoring_version` версионирует формулу (меняется вместе с regression-тестами).",
+      "properties": {
+        "conflicts": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Conflicts",
+          "type": "array"
+        },
+        "coverage": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Coverage",
+          "type": "integer"
+        },
+        "matched": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Matched",
+          "type": "array"
+        },
+        "relevance": {
+          "maximum": 100.0,
+          "minimum": 0.0,
+          "title": "Relevance",
+          "type": "number"
+        },
+        "scoring_version": {
+          "default": "scoring-v1",
+          "title": "Scoring Version",
+          "type": "string"
+        },
+        "unknown": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Unknown",
+          "type": "array"
+        },
+        "vacancy_id": {
+          "pattern": "^[a-z0-9_]+$",
+          "title": "Vacancy Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "vacancy_id",
+        "relevance",
+        "coverage"
+      ],
+      "title": "ScoringResult",
+      "type": "object"
+    },
+    "TalentPoolDecision": {
+      "additionalProperties": false,
+      "description": "Решение quality gate о попадании кандидата в Talent Pool (ADR-0007).\n\nРешает КОД, не модель (ADR-0006): `message_class = candidate` не означает\nпопадания. `profile_quality_score` считает код по таблице `§9.4` из полей,\nподтверждённых evidence (поле без evidence — 0 баллов).\n\nЗдесь только результат гейта: прошёл ли (`passed`) и объяснимая `reason`. Сам\ngate (пороги `candidate_confidence >= 0.85` и `profile_quality_score >= 75` плюс\nобязательные условия `§9.2`) — Phase 6. Полей, которыми модель могла бы назначить\nscore или самостоятельно решить о Talent Pool, здесь намеренно нет (требование 4).\n\n`gate_version` — аудит будущих изменений политики Talent Pool (пороги/\nобязательные условия) независимо от `scoring_version`, который\nверсионирует только формулу `relevance`/`coverage` (Phase 6.1). Как и\n`scoring_version` в `ScoringResult`, ставится кодом по умолчанию, не\nмоделью.",
+      "properties": {
+        "gate_version": {
+          "default": "gate-v1",
+          "title": "Gate Version",
+          "type": "string"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "profile_quality_score": {
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Profile Quality Score",
+          "type": "integer"
+        },
+        "reason": {
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "passed",
+        "profile_quality_score",
+        "reason"
+      ],
+      "title": "TalentPoolDecision",
+      "type": "object"
+    },
+    "VacancyAxes": {
+      "additionalProperties": false,
+      "description": "Состояние шести осей скоринга для одной вакансии.\n\nВсе оси обязательны: пропуск или лишняя ось — невалидный ответ. `unknown`\nотличается от `conflict` (`PROJECT_LOGIC §11.2`).",
+      "properties": {
+        "experience": {
+          "$ref": "#/$defs/AxisState"
+        },
+        "industry": {
+          "$ref": "#/$defs/AxisState"
+        },
+        "language": {
+          "$ref": "#/$defs/AxisState"
+        },
+        "location": {
+          "$ref": "#/$defs/AxisState"
+        },
+        "must_have": {
+          "$ref": "#/$defs/AxisState"
+        },
+        "role": {
+          "$ref": "#/$defs/AxisState"
+        }
+      },
+      "required": [
+        "role",
+        "must_have",
+        "experience",
+        "industry",
+        "location",
+        "language"
+      ],
+      "title": "VacancyAxes",
+      "type": "object"
+    },
+    "VacancyMatchView": {
+      "additionalProperties": false,
+      "description": "Один вакансийный матч, показанный в отчёте (лучший или дополнительный).\n\n`scoring` — результат `matching/scoring.py::score_assessment` целиком, не\nрасплющен в отдельные поля: `relevance`/`coverage`/`matched`/`conflicts`/\n`unknown` и `scoring_version` остаются одной точкой правды (ADR-0005).\n`axes` — те же enum-состояния осей, из которых посчитан `scoring`: отчёт\nпоказывает их чек-листом (`PROJECT_LOGIC §12`).",
+      "properties": {
+        "axes": {
+          "$ref": "#/$defs/VacancyAxes"
+        },
+        "scoring": {
+          "$ref": "#/$defs/ScoringResult"
+        },
+        "triggered_disqualifiers": {
+          "items": {
+            "$ref": "#/$defs/ReportedDisqualifier"
+          },
+          "title": "Triggered Disqualifiers",
+          "type": "array"
+        },
+        "vacancy_title": {
+          "minLength": 1,
+          "title": "Vacancy Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "vacancy_title",
+        "scoring",
+        "axes"
+      ],
+      "title": "VacancyMatchView",
+      "type": "object"
+    },
+    "WorkMode": {
+      "description": "Формат работы вакансии/кандидата.",
+      "enum": [
+        "remote",
+        "hybrid",
+        "office"
+      ],
+      "title": "WorkMode",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Данные для одного отчёта: кандидат + до двух вакансийных матчей.\n\n`best_match` обязателен, `additional_match` — максимум один\n(`PROJECT_LOGIC §8` шаг 10: «не нужно отправлять пять отдельных\nсообщений по одному кандидату»). Выбор «лучшее + дополнительное» — работа\n`build_candidate_report`, не этой модели.\n\nКонтактные поля читаются из `AuthorMetadata` исходного сообщения\n(`telegram_username`/`telegram_user_id` — структурный факт Telegram), а\nне из `CandidateProfile.telegram_username` (значение, извлечённое\nмоделью из текста) — надёжнее для контакта, который рекрутёр реально\nбудет использовать.\n\n`fingerprint` — стабильный отпечаток для будущей дедупликации отчётов\n(Phase 7.2+): построен из идентичности кандидата, `best_match.vacancy_id`,\n`scoring_version` и `gate_version` (требование 7). Это НЕ замена\n`sent_reports` (ADR-0008, `UNIQUE(candidate_id, vacancy_id)` на реальном\n`candidate_id` из SQLite) — при отсутствии Candidate Index в этой фазе\nединственная доступная «идентичность» слабее (см. `matching/report.py`).",
+  "properties": {
+    "additional_match": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VacancyMatchView"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "best_match": {
+      "$ref": "#/$defs/VacancyMatchView"
+    },
+    "candidate_name": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Candidate Name"
+    },
+    "experience_years": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Experience Years"
+    },
+    "fingerprint": {
+      "minLength": 1,
+      "title": "Fingerprint",
+      "type": "string"
+    },
+    "industries": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Industries",
+      "type": "array"
+    },
+    "language": {
+      "$ref": "#/$defs/MessageLanguage"
+    },
+    "languages": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Languages",
+      "type": "array"
+    },
+    "location": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Location"
+    },
+    "roles": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Roles",
+      "type": "array"
+    },
+    "seniority": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Seniority"
+    },
+    "skills": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Skills",
+      "type": "array"
+    },
+    "source_id": {
+      "pattern": "^[a-z0-9_]+$",
+      "title": "Source Id",
+      "type": "string"
+    },
+    "source_name": {
+      "minLength": 1,
+      "title": "Source Name",
+      "type": "string"
+    },
+    "source_url": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Source Url"
+    },
+    "talent_pool": {
+      "$ref": "#/$defs/TalentPoolDecision"
+    },
+    "telegram_user_id": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Telegram User Id"
+    },
+    "telegram_username": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Telegram Username"
+    },
+    "work_modes": {
+      "items": {
+        "$ref": "#/$defs/WorkMode"
+      },
+      "title": "Work Modes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "fingerprint",
+    "source_id",
+    "source_name",
+    "language",
+    "best_match",
+    "talent_pool"
+  ],
+  "title": "CandidateReport",
+  "type": "object"
+}

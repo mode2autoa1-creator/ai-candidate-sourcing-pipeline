@@ -1,0 +1,20 @@
+{
+  "schema_version": "1.2",
+  "request_id": "stage7-manual-smoke-test",
+  "source": {
+    "id": "stage7_test_source",
+    "name": "Stage 7 manual test channel"
+  },
+  "message": {
+    "source_id": "stage7_test_source",
+    "chat_id": 1,
+    "message_id": 1,
+    "text": "STAGE 7 TEST — manual pipeline verification message, not a real candidate.",
+    "published_at": "2026-07-22T00:00:00Z",
+    "author": {}
+  },
+  "prefilter": {
+    "decision": "analyze"
+  },
+  "vacancies": []
+}
